@@ -1,0 +1,70 @@
+\documentclass[11pt]{article}
+% Use Helvetica font.
+%\usepackage{helvet}
+%\usepackage[T1]{fontenc}
+%\usepackage[sc]{mathpazo}
+\usepackage{color}
+\usepackage{amsmath,amsthm,amssymb,multirow,paralist}
+%\renewcommand{\familydefault}{\sfdefault}
+% Use 1/2-inch margins.
+\usepackage[margin=0.8in]{geometry}
+\usepackage{hyperref}
+\begin{document}
+\begin{center}
+{\Large \textbf{Project Proposal}}\\
+\end{center}
+\linethickness{1mm}\line(1,0){498}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Project Title}
+How accurately can machine learning models predict the market price of a used vehicle based on its specifications and history?
+\section{Team Members}
+\begin{itemize}
+\item Ryan McNab
+\item Sam Richter
+\end{itemize}
+\section{Project Details}
+\subsection{Project Objective}
+Please describe your project objective in this part.
+\begin{itemize}
+\item What is the project Objective? \newline
+The objective of this project is to investigate how accurately machine learning models can predict the market price of a used vehicle based on its specifications and history.
+
+\item What problem to solve?\newline
+Used vehicle prices can vary significantly depending on many different factors, making it difficult to determine a fair market price.
+
+\item Why the problem is important?\newline
+Accurately estimating the price of a used vehicle can be useful for both buyers and sellers in the used car market. Buyers can use price estimates to determine whether a vehicle is reasonably priced, while sellers can use them to determine an appropriate asking price. Our prediction model might also help identify which vehicle characteristics have the greatest effect on its market value.
+
+\item Why machine learning can help to solve the problem?\newline
+Machine learning can help solve our problem because we know that machine learning models can learn patterns from our test data in the dataset and use those patterns to make predictions for previously unseen vehicles.
+
+\end{itemize}
+\subsection{Datasets}
+Please describe your dataset in this section.
+\begin{itemize}
+\item What is the data and where you obtain it?\newline
+The dataset used for this project is the ``Used Car Price Prediction Dataset'' obtained from Kaggle: \url{https://www.kaggle.com/datasets/taeefnajib/used-car-price-prediction-dataset}. This dataset contains all of the information we should need to train our model on used vehicles.
+
+\item How the data is collected?\newline
+The data consists of used vehicle listings containing information about each vehicle and its corresponding selling price. The dataset was obtained from Kaggle, where it is provided as a dataset for used car price prediction. The data will be cleaned and preprocessed before being used to train the machine learning models.
+
+\item What will be the features and labels you will use?\newline
+The label (output feature) for our project will be the vehicle's selling price. The input features will be the vehicle characteristics that might help predict its price. For example, we most likely will use: Brand, Model, Model year, Mileage, Fuel type, Transmission type, and number of accidents. We will convert categorical features into a numerical representations when necessary so they can be used by our model.
+
+\item How many examples for training, validation, and testing?\newline
+The dataset will be divided into approximately 70\% of the examples will be used for training, 15\% for validation, and 15\% for testing. The training set will be used to fit the linear regression model, while the validation set will be used to evaluate the model during development and make decisions about data preprocessing and model parameters. The testing set will be reserved for the final evaluation of the model's performance on previously unseen data.
+
+\end{itemize}
+\subsection{Machine Learning Algorithm}
+Please describe the machine learning algorithm you want to use
+for your project.\newline
+\noindent Please justify your selection.\newline
+
+The machine learning algorithm we plan to use for this project is linear regression. Linear regression is a supervised learning algorithm that we learned in class and can be used to predict a continuous numerical value. In our project, the continuous value being predicted is the selling price of a used vehicle. The linear regression model will learn a relationship between the vehicle's characteristics and its selling price using the training data. Categorical features will be converted into numerical representations before being used by the model.
+
+\subsection{Expected Outcomes}
+What is your expected outcome for this project?\newline
+
+The expected outcome of this project is a linear regression model that can predict the market price of a used vehicle based on its specifications and history. We expect characteristics such as Brand, Model, Model year, Mileage, Fuel type, Transmission type, and number of accidents to have a significant relationship with the vehicle's selling price. The final model will be evaluated on previously unseen testing data. The results will show how accurately a linear regression can predict a used vehicle's price.
+\end{document}
