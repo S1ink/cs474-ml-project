@@ -1,4 +1,4 @@
-"""Tests for the modeling code: metrics, pipeline, gradient descent, model selection."""
+"""Tests for the modeling code: metrics, pipeline, dollar target, gradient descent, tuning, headline results."""
 
 import numpy as np
 import pandas as pd
@@ -7,7 +7,12 @@ from sklearn.linear_model import LinearRegression, Ridge
 
 import modeling
 from gd import LinearRegressionGD
-from train_used_cars import BASIC_CAT, FAMILY, MODEL, NUMERIC as ALL_NUM, SECOND_ORDER
+from train_used_cars import CATEGORICAL, EXPERIMENTS, PARSED, TRANSFORMED
+
+# A smaller feature set (no family or model names), for fast exact-solution checks.
+SMALL_NUM = ['age', 'log_miles', 'hp', 'liters', 'cylinders', 'turbo', 'n_speeds',
+             'accident', 'clean_title', 'electric']
+SMALL_CAT = ['brand', 'fuel', 'trans_type']
 
 
 # ---------------------------------------------------------------- metrics / baseline
@@ -41,26 +46,52 @@ def test_median_baseline_has_zero_r2_ish():
 
 def test_pipeline_learns_statistics_from_training_rows_only(splits):
     tr, va, _ = splits
-    pipe = modeling.make_pipeline(ALL_NUM, BASIC_CAT, LinearRegression())
+    pipe = modeling.make_pipeline(PARSED, CATEGORICAL, LinearRegression())
     pipe.fit(tr, np.log(tr['price']))
     num = pipe.named_steps['prep'].named_transformers_['num']
-    np.testing.assert_allclose(num.named_steps['impute'].statistics_, tr[ALL_NUM].median())
+    np.testing.assert_allclose(num.named_steps['impute'].statistics_, tr[PARSED].median())
     # The training-set means come out as (near) zero after scaling...
     Xt = pipe.named_steps['prep'].transform(tr)
-    np.testing.assert_allclose(Xt[:, :len(ALL_NUM)].mean(axis=0), 0, atol=1e-9)
+    np.testing.assert_allclose(Xt[:, :len(PARSED)].mean(axis=0), 0, atol=1e-9)
     # ...and the validation set's do not, because nothing was fit on it.
     Xv = pipe.named_steps['prep'].transform(va)
-    assert np.abs(Xv[:, :len(ALL_NUM)].mean(axis=0)).max() > 1e-3
+    assert np.abs(Xv[:, :len(PARSED)].mean(axis=0)).max() > 1e-3
 
 
 def test_unseen_category_does_not_crash(splits):
     tr, va, _ = splits
-    pipe = modeling.make_pipeline(ALL_NUM, BASIC_CAT + ['model'], Ridge(1.0), 1)
+    pipe = modeling.make_pipeline(TRANSFORMED, CATEGORICAL, Ridge(1.0))
     pipe.fit(tr, np.log(tr['price']))
     odd = va.head(3).copy()
     odd['model'] = 'Definitely Not A Real Model'
     odd['brand'] = 'NoSuchBrand'
     assert np.isfinite(pipe.predict(odd)).all()
+
+
+# ---------------------------------------------------------------- dollar target
+
+class _Constant:
+    def __init__(self, value):
+        self.value = value
+
+    def fit(self, X, y):
+        self.seen_y = y
+        return self
+
+    def predict(self, X):
+        return np.full(len(X), self.value)
+
+
+def test_dollar_target_fits_on_dollars_and_returns_log():
+    inner = _Constant(20_000.0)
+    m = modeling.DollarTarget(inner).fit(np.zeros((2, 1)), np.log([10_000.0, 30_000.0]))
+    np.testing.assert_allclose(inner.seen_y, [10_000, 30_000])
+    np.testing.assert_allclose(m.predict(np.zeros((2, 1))), np.log(20_000))
+
+
+def test_dollar_target_clips_impossible_prices():
+    m = modeling.DollarTarget(_Constant(-5_000.0)).fit(np.zeros((1, 1)), np.log([1e4]))
+    np.testing.assert_allclose(m.predict(np.zeros((1, 1))), np.log(modeling.DollarTarget.MIN_PRICE))
 
 
 # ---------------------------------------------------------------- gradient descent
@@ -77,60 +108,68 @@ def test_gd_matches_closed_form_on_synthetic_data(alpha, reference):
     assert np.all(np.diff(gd.loss_history_) <= 1e-12)    # loss never goes up with step 1/L
 
 
-def test_gd_matches_sklearn_ols_on_real_pipeline(splits):
+def test_gd_matches_sklearn_ridge_on_real_pipeline(splits):
+    # The full final-model check (~2 min) runs in train_used_cars.py; this is a fast
+    # version on fewer columns, with the final model's penalty (alpha = 1).
     tr, va, _ = splits
     y = np.log(tr['price'])
-    ours = modeling.make_pipeline(ALL_NUM, BASIC_CAT, LinearRegressionGD()).fit(tr, y)
-    ref = modeling.make_pipeline(ALL_NUM, BASIC_CAT, LinearRegression()).fit(tr, y)
+    ours = modeling.make_pipeline(SMALL_NUM, SMALL_CAT, LinearRegressionGD(alpha=1)).fit(tr, y)
+    ref = modeling.make_pipeline(SMALL_NUM, SMALL_CAT, Ridge(alpha=1)).fit(tr, y)
     assert np.abs(ours.predict(va) - ref.predict(va)).max() < 1e-3
 
 
-# ---------------------------------------------------------------- tuning / selection
+# ---------------------------------------------------------------- tuning / experiments
 
 def test_tune_alpha_returns_grid_minimum(splits):
     tr, va, _ = splits
-    make = lambda a: modeling.make_pipeline(ALL_NUM, BASIC_CAT, Ridge(alpha=a))
+    make = lambda a: modeling.make_pipeline(SMALL_NUM, SMALL_CAT, Ridge(alpha=a))
     grid = [0.01, 1, 100]
     best, curve = modeling.tune_alpha(make, grid, tr, va)
     assert set(curve) == set(grid)
     assert curve[best] == min(curve.values())
 
 
-def test_select_final_one_standard_error_rule():
-    cv = {
-        '0 baseline': (0.0, 0.01),
-        '1 simple': (0.80, 0.02),
-        '2 medium': (0.865, 0.02),
-        '3 complex': (0.88, 0.01),
-        'R nonlinear': (0.95, 0.01),        # never eligible, even though it scores highest
-    }
-    assert modeling.select_final(cv) == '3 complex'          # 0.865 < 0.88 - 0.01: medium is worse
-    cv['3 complex'] = (0.88, 0.02)
-    assert modeling.select_final(cv) == '2 medium'           # 0.865 >= 0.88 - 0.02: tied, simpler wins
+def test_build_experiments_names_and_kinds(splits):
+    tr, va, _ = splits
+    exps, curves = modeling.build_experiments(EXPERIMENTS, tr, va)
+    assert len(exps) == len(EXPERIMENTS)
+    assert set(curves) == {n for n, spec in EXPERIMENTS.items() if spec[0] == 'ridge'}
+    assert all('(a=' in n for n in exps if 'Ridge' in n)
+    assert isinstance(exps['1 OLS, parsed features, $ target'](), modeling.DollarTarget)
 
 
 # ---------------------------------------------------------------- headline results
 
-def test_regularization_fixes_model_name_overfitting(splits):
-    """The report's key finding: OLS overfits the one-hot model name, Ridge does not."""
+@pytest.fixture(scope='module')
+def val_scores(splits):
+    """Validation R^2 of every experiment (the numbers the report's comparisons rest on)."""
     tr, va, _ = splits
-    y, yv = np.log(tr['price']), np.log(va['price'].values)
-    cat = BASIC_CAT + ['model']
-    ols = modeling.make_pipeline(ALL_NUM, cat, LinearRegression(), 1).fit(tr, y)
-    ridge = modeling.make_pipeline(ALL_NUM, cat, Ridge(alpha=1), 1).fit(tr, y)
-    ols_tr, ols_va = modeling.metrics(y, ols.predict(tr))['r2_log'], modeling.metrics(yv, ols.predict(va))['r2_log']
-    ridge_va = modeling.metrics(yv, ridge.predict(va))['r2_log']
-    assert ols_tr - ols_va > 0.1                 # big train/validation gap = overfitting
-    assert ridge_va > ols_va + 0.03
+    exps, _ = modeling.build_experiments(EXPERIMENTS, tr, va)
+    return {n[0]: modeling.metrics(np.log(va['price'].values),
+                                   make().fit(tr, np.log(tr['price'])).predict(va))['r2_log']
+            for n, make in exps.items()}
+
+
+def test_log_target_beats_dollar_target(val_scores):
+    assert val_scores['2'] > val_scores['1'] + 0.3
+
+
+def test_transformed_features_help(val_scores):
+    assert val_scores['3'] > val_scores['2']
+    assert val_scores['5'] > val_scores['4']
+
+
+def test_ridge_beats_ols(val_scores):
+    assert val_scores['4'] > val_scores['2']
+    assert val_scores['5'] > val_scores['3']
 
 
 def test_final_model_test_performance(splits):
     """Regression guard on the final model's held-out test score."""
     tr, va, te = splits
     trainval = pd.concat([tr, va])
-    num = ALL_NUM + SECOND_ORDER
-    cat = BASIC_CAT + FAMILY + MODEL
-    model = modeling.make_pipeline(num, cat, Ridge(alpha=1), 1).fit(trainval, np.log(trainval['price']))
+    model = modeling.make_pipeline(TRANSFORMED, CATEGORICAL, Ridge(alpha=1))
+    model.fit(trainval, np.log(trainval['price']))
     m = modeling.metrics(np.log(te['price'].values), model.predict(te))
     assert m['r2_log'] > 0.90
     assert m['mape_%'] < 20

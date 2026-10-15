@@ -15,62 +15,67 @@ pip install -r requirements.txt
 | File | What it is |
 |---|---|
 | `data/used_cars.csv` | Kaggle "Used Car Price Prediction Dataset", unmodified (4,009 listings) |
-| `data/new_cars_msrp.csv` | Kaggle "Car Features and MSRP" dataset, unmodified (11,914 new cars) |
-| `data/used_cars_with_msrp.csv` | `used_cars.csv` row-for-row plus 5 columns matching each listing to a model/year in `new_cars_msrp.csv`. Made by an AI agent, not by us; see `load_used_msrp` in `code/preprocess.py` for what the columns mean and which matches we use |
-| `data/processed/used_cars_clean.csv` | Made by `code/preprocess.py`: the 4,008 used cars we use, with only the features the experiments use |
-| `data/processed/new_cars_clean.csv` | Made by `code/preprocess.py`: the 9,831 new cars we use, with only the features the experiments use |
+| `data/processed/used_cars_clean.csv` | Made by `code/preprocess.py`: the 4,008 cars we use (one price typo dropped), with only the features the experiments use |
+| `data/new_cars_msrp.csv`, `data/used_cars_with_msrp.csv` | Not used by the midterm; kept for the final report (see `notes/final_report_ideas.md`) |
 
-The target column in both clean files is `price` (for new cars, the MSRP). Missing values are left blank; they're filled inside the model pipeline using training data only.
+The target column in the clean file is `price`, in dollars. Missing values are left blank; they're filled inside the model pipeline using training data only.
 
 ## Code
 
 | File | Role |
 |---|---|
-| `code/preprocess.py` | Source CSVs → clean CSVs: text parsing, derived features, dropped rows |
-| `code/train_used_cars.py` | Main experiments (report rows 0–9, R): feature lists and experiment ladder at the top |
-| `code/train_new_cars.py` | Same study on the new-car dataset |
-| `code/modeling.py` | Shared pipeline, metrics, alpha tuning, cross-validation, final-model selection |
-| `code/gd.py` | Our own linear regression by gradient descent |
+| `code/preprocess.py` | Source CSV → clean CSV: text parsing, numeric transformations, dropped row |
+| `code/train_used_cars.py` | The five experiments (feature lists and experiment list at the top) |
+| `code/modeling.py` | Shared pipeline, dollar-target wrapper, metrics, alpha tuning, cross-validation |
+| `code/gd.py` | Our own linear/Ridge regression by gradient descent |
 | `code/plots.py` | Report figures |
 
 ## Run
 
 ```bash
-python code/preprocess.py        # only needed if the source CSVs or preprocess.py change (~5 s)
-python code/train_used_cars.py   # main results (~1 min)
-python code/train_new_cars.py    # second dataset (~2 min)
+python code/preprocess.py        # only needed if the source CSV or preprocess.py changes (~5 s)
+python code/train_used_cars.py   # all results (~5 min; ~2 of that is the gradient-descent check)
 ```
 
 ## Test
 
 ```bash
-python -m pytest              # 52 fast tests on the real CSVs (~5 s)
-python -m pytest -m slow      # also runs both training scripts end to end (~1 min)
+python -m pytest              # 50 fast tests on the real data (~20 s)
+python -m pytest -m slow      # also runs the experiment script end to end (~5 min)
 ```
 
-`test_clean_csvs_are_up_to_date` fails if `preprocess.py` was changed without re-running it.
+`test_clean_csv_is_up_to_date` fails if `preprocess.py` was changed without re-running it.
+
+## Experiments
+
+| # | Model | Numeric features | Target | Tests |
+|---|---|---|---|---|
+| 1 | OLS | parsed (age, miles, hp, …) | price | baseline |
+| 2 | OLS | parsed | log price | log target (1 → 2) |
+| 3 | OLS | transformed (log miles, second-order terms) | log price | transformations (2 → 3) |
+| 4 | Ridge | parsed | log price | regularization (2 → 4) |
+| 5 | Ridge | transformed | log price | both (3 → 5, 4 → 5); final model |
+
+All five use the same categories: brand, fuel, transmission type, model family, model name. Every model is scored on log price; the dollar-target model's predictions are clipped to at least $1,000 first, since it sometimes predicts impossible prices.
 
 ## Interpreting the results
 
 ### Figures (`report/figures/`)
 
-- **`alpha_tuning.png`**: validation error (lower is better) vs. the Ridge penalty α. The dashed line is plain OLS with model names, which overfits. Too little penalty overfits, too much underfits; the circle marks the α we chose.
+- **`alpha_tuning.png`**: validation error (lower is better) vs. the Ridge penalty α for experiments 4 and 5. Each dashed line is the OLS model with the same features (no penalty). Too little penalty overfits, too much underfits; the circle marks the α we chose.
 - **`pred_vs_actual.png`**: one dot per test car, actual price (x) vs. predicted price (y). Dots on the dashed line are perfect predictions; the farther from the line, the bigger the % error.
 
-### Tables (`code/results/`)
+### Table (`code/results/results.csv`)
 
-- **`val_results.csv`**: one row per experiment (row numbers match the report's table).
-  - `train_r2_log`: how well the model fits the cars it trained on.
-  - `cv_r2_mean`: how well it predicts cars it hasn't seen (5-fold cross-validation). **This is the score to compare.** A much higher train score means overfitting.
-  - `cv_r2_std`: noise between folds. Models closer together than this are effectively tied.
-- **`test_results.csv`**: final model vs. plain OLS vs. gradient boosting on the 602 held-out test cars.
-- **`worst_test_predictions.csv`**: the final model's 10 biggest misses (`price` vs. `predicted`).
-- **`ridge_coefficients.csv`**: what drives price. A weight `w` multiplies the price by e^w (e.g. −0.35 → about −30%). `num__` weights are per 1 standard deviation; `cat__` weights compare that category to the average.
-- **`msrp_val_results.csv`, `msrp_test_results.csv`**: the same for the new-car dataset. `group_cv_*` holds out whole car models at a time.
+One row per experiment.
+- `train_r2_log`, `val_r2_log`: fit on the training cars and on the validation cars.
+- `cv_r2_mean`: how well it predicts cars it hasn't seen (5-fold cross-validation). **This is the score to compare**, and the final model is the one with the highest value. A much higher train score means overfitting.
+- `cv_r2_std`: noise between folds. Models closer together than this are effectively tied.
+- `test_*`: every experiment refit on train+val and scored once on the 602 held-out test cars.
 
 ### What the numbers mean
 
-| Column | Meaning | Final model |
+| Column | Meaning | Final model (test) |
 |---|---|---|
 | `r2_log` | Fraction of price variation explained (1 = perfect, 0 = no better than guessing the average) | 0.914 |
 | `rmse_log` | Typical error on the log scale; 0.25 ≈ off by about 28% | 0.250 |
@@ -78,4 +83,4 @@ python -m pytest -m slow      # also runs both training scripts end to end (~1 m
 | `median_ae_$` | Typical miss in dollars: half the cars are closer than this | $3,640 |
 | `mape_%` | Average miss as a % of the car's price | 17.7% |
 
-`train_used_cars.py` also prints these tables, plus a gradient-descent check (its predictions should match OLS to about 0.0002) and which model was picked as final.
+`train_used_cars.py` also prints these tables, the median-price baseline, how often experiment 1 predicts an impossible price, and a gradient-descent check (our `gd.py` should reproduce the final model's predictions to about 0.0002).

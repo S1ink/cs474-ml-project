@@ -44,20 +44,21 @@ def plot_pred_vs_actual(y_log, pred_log, title, path):
     _save(fig, path)
 
 
-def plot_alpha_curves(curves, ols_rmse, ols_label, path):
-    """Validation RMSE vs. alpha for the given Ridge experiments ({label: {alpha: rmse}}).
+def plot_alpha_curves(curves, ols_rmse, path):
+    """Validation RMSE vs. alpha, one curve per Ridge experiment ({name: {alpha: rmse}}).
 
-    The dashed line is an unregularized OLS model on the same kind of
-    features, for reference; a circle marks each curve's chosen alpha.
+    A dashed line in the same color marks the OLS model with the same
+    features (no penalty, alpha = 0); a circle marks each curve's chosen alpha.
     """
     fig, ax = plt.subplots(figsize=(4.8, 3.4))
     _style(ax)
-    for (label, c), color in zip(curves.items(), [BLUE, ORANGE]):
+    for (name, c), color in zip(curves.items(), [BLUE, ORANGE]):
         a = np.array(sorted(c))
-        ax.plot(a, [c[x] for x in a], '-o', color=color, lw=2, ms=4, label=label)
+        ax.plot(a, [c[x] for x in a], '-o', color=color, lw=2, ms=4, label=name)
         best = min(c, key=c.get)
         ax.plot([best], [c[best]], 'o', ms=9, mfc='none', mec=INK, mew=1)
-    ax.axhline(ols_rmse, ls='--', color=GRAY, lw=1, label=ols_label)
+        ax.axhline(ols_rmse[name], ls='--', color=color, lw=1)
+    ax.plot([], [], ls='--', color=GRAY, lw=1, label='OLS, same features (no penalty)')
     ax.set_xscale('log')
     ax.set_xlabel(r'Ridge penalty $\alpha$', fontsize=9, color=INK)
     ax.set_ylabel('Validation RMSE (log price)', fontsize=9, color=INK)

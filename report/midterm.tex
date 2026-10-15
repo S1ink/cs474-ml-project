@@ -40,98 +40,67 @@ Project Midterm Report}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 \begin{abstract}
-Used car prices vary widely with a vehicle's make, model, age, mileage and history, which makes a fair price hard to judge. We decided to study how accurately linear regression could predict a used car's listing price, using 4,009 listings from the Kaggle ``Used Car Price Prediction'' dataset. We predicted the logarithm of the price and engineered numeric features such as horsepower out of the free-text engine descriptions. We compared ordinary least squares (OLS, the formal name for the linear regression we were taught in class) with Ridge regression. Plain OLS overfit once given the 1,898 distinct model names, and Ridge fixed this. Adding a ``model family'' feature and second-order age and mileage terms gave our final model, which explains 91.4\% of the variance in log price on our test set (median error \$3,640, mean percentage error 17.7\%), beating both plain OLS ($R^2 = 0.834$) and a nonlinear gradient-boosting model ($R^2 = 0.896$).
+Used car prices vary widely with a vehicle's make, model, age, mileage and history, which makes a fair price hard to judge. We study how accurately linear regression can predict a used car's listing price, using 4,009 listings from the Kaggle ``Used Car Price Prediction'' dataset. After parsing the free-text columns into numbers and categories, we ran five experiments that each change one thing: predicting the logarithm of the price instead of the price itself, transforming the numeric features (log mileage and second-order age and mileage terms), and adding Ridge (L2) regularization to ordinary least squares (OLS, the linear regression we were taught in class). Predicting log price mattered most, raising the cross-validated $R^2$ (on log price) from 0.43 to 0.85, and Ridge and the feature transformations each added a little more. Our preliminary final model, Ridge with the transformed features, explains 91.4\% of the variance in log price on held-out test cars, with a median error of \$3,640 and a mean percentage error of 17.7\%.
 \end{abstract}
 
 \section{Introduction}
 
 The used car market is large, and prices in it are notoriously hard to get a good gauge on. Two cars of the same make and model can differ by many thousands of dollars simply because of age, mileage, engine, trim level or accident history, so we set out to make pricing a simpler process. Buyers will obviously want to know whether a listing is reasonably priced, and sellers want to know how much they can reasonably ask. A model that predicts a fair market price from a car's attributes helps both. It can also tell us which attributes drive value the most, giving more insight into what is important to people.
 
-In order to begin, we framed this as a supervised regression task. The input is a car's specifications and history, and the label is its listing price. Following our proposal, the learning algorithm we chose was linear regression, which models the target as a weighted sum of features. Its coefficients are directly interpretable as the price effect of each feature, which is a secondary goal of this experiment. The linear regression we learned in class, which fits the weights by minimizing the residual sum of squares, is formally called ordinary least squares (OLS), and it is the first of the models we worked with. We also tried adding L2 regularization, a penalty on large weights, to the same model. Linear regression with this penalty is formally known as Ridge regression. Finally, we implemented gradient descent ourselves to confirm that it reproduces the closed-form OLS solution.
+In order to begin, we framed this as a supervised regression task. The input is a car's specifications and history, and the label is its listing price. Following our proposal, the learning algorithm we chose was linear regression, which models the target as a weighted sum of features. Its coefficients are directly interpretable as the price effect of each feature, which is a secondary goal of this project. The linear regression we learned in class, which fits the weights by minimizing the residual sum of squares, is formally called ordinary least squares (OLS), and it is the first of the models we worked with. We also tried adding L2 regularization, a penalty on large weights, to the same model. Linear regression with this penalty is formally known as Ridge regression. Finally, we implemented gradient descent ourselves to confirm that it reproduces the solution we get from a standard library.
 
-Our main dataset is the Kaggle ``Used Car Price Prediction Dataset''~\cite{kaggle_used}, which has 4,009 used-car listings scraped from cars.com, covering 57 brands and model years 1974--2024, with prices from \$2,000 to \$1.95M (median \$31,000). Each listing gives brand, model, model year, mileage, fuel type, a free-text engine description, transmission, exterior and interior color, accident history, clean-title status and price. We also use two related files. The first is the Kaggle ``Car Features and MSRP'' dataset~\cite{kaggle_msrp} of 11,914 new cars, which we used to test whether our method generalizes. The second is a copy of our main dataset in which an AI agent matched each listing, where possible, to that dataset to estimate the car's original sticker price (MSRP).
+Our dataset is the Kaggle ``Used Car Price Prediction Dataset''~\cite{kaggle_used}, which has 4,009 used-car listings scraped from cars.com, covering 57 brands and model years 1974--2024, with prices from \$2,000 to \$1.95M (median \$31,000).
 
-We expected plain OLS to run into the overfitting issue we discussed in class when given the 1,898 distinct model names, since most of them appear only once, and we hoped Ridge regularization would fix this. We also expected age, mileage, brand and model to be the strongest predictors, and linear regression to explain most, but not all, of the variation in price.
+For this midterm report, our goal was to settle on the basic design of the model through three questions. Should the model predict the price or its logarithm? Do simple transformations of the numeric features help? Does Ridge regularization help? We expected the logarithm to matter, since prices are very skewed. We also expected plain OLS to overfit, since the 1,898 distinct model names give it far more weights than it can reliably estimate from 2,805 training cars, and we hoped Ridge would fix this.
 
 \section{Related Work}
 
-The idea of modeling a product's price as a function of its characteristics is not new. It goes back to hedonic price theory~\cite{rosen1974}, which treats a product that comes in many varieties, such as a car in our case, as a bundle of attributes that each have their own implicit price. The price of the whole product is then explained by the values of its parts. In practice, hedonic models are usually estimated as linear regressions on the logarithm of price, so that each coefficient can be read as a percentage effect on price (for example, "each extra year of age lowers the price by 5\%"). This is the same setup we decided to use, and it is also why our coefficients double as a way to measure which attributes matter most to buyers.
+The idea of modeling a product's price as a function of its characteristics is not new. It goes back to hedonic price theory~\cite{rosen1974}, which treats a product that comes in many varieties, such as a car in our case, as a bundle of attributes that each have their own implicit price. The price of the whole product is then explained by the values of its parts. In practice, hedonic models are usually estimated as linear regressions on the logarithm of price, so that each coefficient can be read as a percentage effect on price (for example, ``each extra year of age lowers the price by 5\%''). This is the same setup we decided to use, and it is also why our coefficients double as a way to measure which attributes matter most to buyers.
 
-Others have tried to predict used car prices with machine learning before. Pudaruth~\cite{pudaruth2014} collected a relatively small set of used-car listings from newspapers in Mauritius and compared multiple linear regression, $k$-nearest neighbours, decision trees and naive Bayes on them. Gegic et al.~\cite{gegic2019} scraped listings from a car-sales website in Bosnia and Herzegovina and combined an artificial neural network, a support vector machine and a random forest into an ensemble, reporting a test accuracy of 87.38\%. Both of these studies focus on comparing many different kinds of models. We instead chose to stay with linear regression and see how far careful feature engineering and regularization could take it, using a nonlinear model only as a point of comparison. Our dataset also covers a very wide range of prices, from \$2,000 economy cars to \$1.95M supercars, which is part of why we model the logarithm of the price.
+Others have tried to predict used car prices with machine learning before. Pudaruth~\cite{pudaruth2014} collected a relatively small set of used-car listings from newspapers in Mauritius and compared multiple linear regression, $k$-nearest neighbours, decision trees and naive Bayes on them. Gegic et al.~\cite{gegic2019} scraped listings from a car-sales website in Bosnia and Herzegovina and combined an artificial neural network, a support vector machine and a random forest into an ensemble, reporting a test accuracy of 87.38\%. Both of these studies focus on comparing many different kinds of models. We instead chose to stay with linear regression and see how far careful feature engineering and regularization could take it. Our dataset also covers a very wide range of prices, from \$2,000 economy cars to \$1.95M supercars, which is part of why we test modeling the logarithm of the price.
 
-Ridge regression was introduced by Hoerl and Kennard~\cite{hoerl1970} for exactly the kind of problem we ran into, which is when features are strongly related to each other, the least-squares weights become unstable and can change a lot from one sample of data to the next. Their fix was to add a penalty on the squared size of the weights (L2 regularization), accepting a small bias in exchange for much more stable weights. Hastie et al.~\cite{hastie2009} cover linear regression and Ridge in detail, and we also use their "one-standard-error rule" to pick our final model (Section~\ref{sec:protocol}). Our nonlinear comparison model is gradient boosting~\cite{friedman2001}, which builds a prediction out of many small decision trees, each one correcting the errors of the ones before it. All of our models were built with the scikit-learn library~\cite{sklearn}, except for our own gradient-descent implementation.
+Ridge regression was introduced by Hoerl and Kennard~\cite{hoerl1970} for exactly the kind of problem we ran into: when features are strongly related to each other, the least-squares weights become unstable and can change a lot from one sample of data to the next. Their fix was to add a penalty on the squared size of the weights (L2 regularization), accepting a small bias in exchange for much more stable weights. Hastie et al.~\cite{hastie2009} cover linear regression, Ridge and cross-validation in detail. All of our models were built with the scikit-learn library~\cite{sklearn}, except for our own gradient-descent implementation.
 
 \section{Method: Regularized Linear Regression on Log Price}
 
-\subsection{Datasets}
+\subsection{Dataset}
 
-Table~\ref{tab:data} summarizes the three source files we used. We never modify these files; all cleaning happens in our pre-processing code.
-
-\begin{itemize}
-\item \texttt{used\_cars.csv} is the Kaggle used-car dataset~\cite{kaggle_used} exactly as downloaded, and it is our main dataset.
-\item \texttt{new\_cars\_msrp.csv} is the Kaggle ``Car Features and MSRP'' dataset~\cite{kaggle_msrp} exactly as downloaded, with one row per make, model, year and trim of new cars from 1990--2017. We use it for a second, separate experiment (Section~\ref{sec:msrp}). We drop its 715 exact duplicate rows, since a duplicate could otherwise land in both the training and test sets, and its 1,368 rows from model years before 2001, most of which list a \$2,000 placeholder instead of a real MSRP. This leaves 9,831 cars.
-\item \texttt{used\_cars\_with\_msrp.csv} is not a downloaded dataset. It was produced by an AI agent, not by us, which matched each used-car listing to a car in \texttt{new\_cars\_msrp.csv} and added five columns to a copy of \texttt{used\_cars.csv}. Since we did not write the matching ourselves, we checked the file against both source datasets to determine how it was built:
-  \begin{itemize}
-  \item A listing is only matched to a car of the same brand, using a 0--100 similarity score between the two model names.
-  \item The match uses the same model year, or the nearest one within two years, since the new-car data ends in 2017.
-  \item The MSRP it reports is that of the \emph{first} trim listed for the matched model and year, which is not necessarily the listing's own trim.
-  \end{itemize}
-  1,720 listings were matched. Another 1,943 had no similar enough model name, and 346 are from brands missing from the new-car data, such as Jeep, RAM and Jaguar. Our code checks that the file's original columns are an exact row-for-row copy of \texttt{used\_cars.csv} before using it. We only keep matches with a similarity score of at least 90 and a real (non-placeholder) MSRP, because lower scores often pair a car with a different model (for example an SL-Class with an SLK-Class). This leaves 1,351 cars with an original MSRP.
-\end{itemize}
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabular}{llrrl}
-\toprule
-File & Source & Rows & Used & Role \\
-\midrule
-\texttt{used\_cars.csv} & Kaggle~\cite{kaggle_used}, unmodified & 4,009 & 4,008 & main dataset (target: listing price) \\
-\texttt{used\_cars\_with\_msrp.csv} & \texttt{used\_cars.csv} + MSRP matched by an AI agent & 4,009 & 1,351 & original MSRP as a feature \\
-\texttt{new\_cars\_msrp.csv} & Kaggle~\cite{kaggle_msrp}, unmodified & 11,914 & 9,831 & second dataset (target: MSRP) \\
-\bottomrule
-\end{tabular}
-\caption{Source data files. ``Used'' is the number of rows left after cleaning (for the MSRP join, the number of matches we trust).}
-\label{tab:data}
-\end{table}
-
-Our pre-processing script (\texttt{code/preprocess.py}) turns these into two clean files, one per dataset, that contain only the cars we use and only the features our models use. All of our training code reads only these clean files.
+Each of the 4,009 listings has twelve columns: brand, model, model year, mileage, fuel type, engine, transmission, exterior color, interior color, accident history, clean-title status and price. Apart from the model year, every column is stored as text, for example ``51,000 mi.'', ``\$10,300'' or ``300.0HP 3.7L V6 Cylinder Engine Flex Fuel Capability''. We made only one change to the data itself: we removed a 2005 Maserati Quattroporte listed at \$2.95M, which is clearly a typo, leaving 4,008 cars. The \$1.95M Bugatti Veyron is a real price and stays in. Everything described below transforms the columns rather than changing the data.
 
 \subsection{Pre-processing and feature engineering}
 
-Most columns of the used-car data are free text (for example ``51,000 mi.'' or ``\$10,300''), so most of our pre-processing work was turning them into numbers and categories that a linear model can use:
+We pre-process the data in two stages.
 
+\textbf{Parsing the text (used by every experiment).} One-hot encoding the text columns as they are would give about 3,000 columns for 2,805 training cars, since almost every engine description is unique, so a linear model would obviously overfit. We therefore parsed every column into numbers and categories before running any experiments:
 \begin{itemize}
-\item \textbf{Target.} Prices are heavily skewed, with a few supercars costing hundreds of thousands of dollars, so we predict $\log(\text{price})$. This way an error means a \emph{percentage} error, and the squared error is not dominated by a handful of expensive cars.
-\item \textbf{Age and mileage.} We used $\text{age} = 2024 - \text{model year}$ and $\log(1+\text{miles})$, since a car's first miles cost it more value than later ones.
-\item \textbf{Engine and transmission.} We used regular expressions to pull the horsepower, engine size, number of cylinders, turbo and number of gears out of text such as ``300.0HP 3.7L V6 Cylinder Engine'', and we collapsed the 62 different transmission strings into five types.
-\item \textbf{History and fuel.} Accident history and clean title became 0/1 flags (assuming a blank means ``not reported''), and cars were marked electric based on their engine text or brand.
-\item \textbf{Categories.} Brand, fuel type, transmission type, the exact model name (1,898 values) and a \emph{model family} (549 values, e.g.\ ``BMW M3'' for an ``M3 Competition'') are one-hot encoded, so each value gets its own 0/1 column.
-\item \textbf{Second-order terms.} We added $\text{age}^2$, $\log(\text{miles})^2$ and $\text{age}\times\log(\text{miles})$. The model is still linear in its weights, but it can now represent depreciation that slows down as a car ages.
-\item \textbf{Original MSRP.} We used $\log(\text{MSRP})$ from the joined file, but only for the 1,351 confident matches. For all other cars it counts as missing.
+\item \textbf{Numbers.} Price and mileage were converted to numbers, and the model year to $\text{age} = 2024 - \text{year}$, which carries the same information. Regular expressions pull the horsepower, engine size, number of cylinders, turbo and number of gears out of the engine and transmission text.
+\item \textbf{Flags.} Accident history and clean title became 0/1 flags, assuming a blank means ``not reported''. Cars were marked electric based on their engine text or brand.
+\item \textbf{Categories.} The 62 transmission strings were collapsed into five types, and the fuel types were cleaned up. Three brands that the source splits across two columns (``Land'' + ``Rover \ldots'') were re-joined. Besides the brand and the exact model name (1,898 values), each car gets a \emph{model family} (549 values, for example ``BMW M3'' for an ``M3 Competition''). We did not use the exterior and interior colors.
 \end{itemize}
 
-We also removed one listing, a 2005 Maserati Quattroporte Base listed at \$2.95M, which is clearly a typo. Each of these steps either works on one car at a time or drops rows by a fixed rule, and none of them learns anything from the data. That means they can safely run once, before the data is split, and their output is the clean file described above. The steps that \emph{do} learn statistics from the data run inside a scikit-learn pipeline that is fit only on the training cars:
+\textbf{Transforming the numbers (tested in the experiments).} We replaced the mileage with $\log(1+\text{miles})$, since a car's first miles cost it more value than later ones. We also added three second-order terms: $\text{age}^2$, $\log(\text{miles})^2$ and $\text{age}\times\log(\text{miles})$. The model is still linear in its weights, but it can now represent depreciation that slows down as a car ages. Separately, we tested predicting $\log(\text{price})$ instead of the price. On the log scale, an error means a \emph{percentage} error, so the squared error is not dominated by a handful of supercars.
+
+None of these steps learns anything from the data, so they can safely be done once, before the data is split. The steps that \emph{do} learn statistics from the data run inside a scikit-learn pipeline that is fit only on the training cars:
 \begin{itemize}
 \item missing numbers are filled with the training median, plus a 0/1 ``was missing'' column;
 \item numeric columns are standardized;
-\item a category never seen in training goes to a shared column for rare categories, or is ignored if that feature has no rare-category column, instead of causing an error.
+\item categories are one-hot encoded, and a category never seen in training (such as a test car's model name) is ignored instead of causing an error.
 \end{itemize}
 This keeps information about the validation and test cars from leaking into training.
 
 \subsection{Models: linear regression and Ridge}
 
-OLS chooses the weights that make the sum of squared errors as small ("least") as possible, and "ordinary" marks it as the standard version, as opposed to variants such as weighted or penalized least squares. Using the three components from lecture:
+OLS chooses the weights that make the sum of squared errors as small (``least'') as possible, and ``ordinary'' marks it as the standard version, as opposed to variants such as weighted or penalized least squares. Using the three components from lecture:
 
 \begin{itemize}
-\item \textbf{Representation.} Each prediction is a weighted sum of the features, $\hat{y} = w^\top x + b$, where $y = \log(\text{price})$.
+\item \textbf{Representation.} Each prediction is a weighted sum of the features, $\hat{y} = w^\top x + b$, where $y$ is the price or $\log(\text{price})$.
 \item \textbf{Evaluation.} OLS scores a set of weights by the residual sum of squares, $\text{RSS}(w) = \sum_{i=1}^n (y_i - w^\top x_i - b)^2$.
 \item \textbf{Optimization.} Since RSS is convex, setting its gradient to zero gives the global minimum, the normal equation $w = (X^\top X)^{-1} X^\top y$.
 \end{itemize}
 
-The lecture also pointed out one potential issue with this solution: $(X^\top X)^{-1}$ does not exist when the columns of $X$ are linearly dependent. Our data runs into a version of this with the exact model name. With it, there are 1,615 columns for only 2,805 training cars, and 979 of the models in the training set appear only once, so many very different sets of weights fit the training data almost perfectly, and OLS ends up picking one that memorizes individual cars. (The one-hot columns also make $X^\top X$ singular in a harmless way, which scikit-learn's solver handles without affecting the predictions.)
+The lecture also pointed out one potential issue with this solution: $(X^\top X)^{-1}$ does not exist when the columns of $X$ are linearly dependent. Our data runs into exactly this. With the brand, family and model name one-hot encoded, there are 2,120 columns for 2,805 training cars, but only 1,557 of the columns are linearly independent, since, for example, a family's column is the sum of its models' columns. On top of that, 979 of the model names in the training set appear only once, so OLS can fit those cars almost perfectly by giving each one its own weight, which memorizes the car instead of learning a pattern. (scikit-learn's solver still returns a solution when $X^\top X$ is singular, namely the smallest set of weights that minimizes RSS.)
 
-To fix this, we used Ridge regression~\cite{hoerl1970}, which is linear regression with L2 regularization. It keeps the same representation and the same kind of closed-form solution, and only changes the evaluation by adding a penalty on large weights:
+Ridge regression~\cite{hoerl1970} is linear regression with L2 regularization. It keeps the same representation and the same kind of closed-form solution, and only changes the evaluation by adding a penalty on large weights:
 \[
 J(w) = \text{RSS}(w) + \alpha \lVert w \rVert_2^2,
 \qquad
@@ -139,48 +108,59 @@ w = (X^\top X + \alpha I)^{-1} X^\top y .
 \]
 Since every eigenvalue of $X^\top X + \alpha I$ is at least $\alpha$, the inverse always exists for $\alpha > 0$, which directly solves the issue from lecture. The penalty keeps a weight small unless the data strongly supports it, which is exactly what a model name seen only once needs, and setting $\alpha = 0$ gives back plain OLS.
 
-To check our understanding, we also implemented linear regression ourselves with full-batch gradient descent (\texttt{code/gd.py}). Since RSS is convex and has only one minimum, it should end up at the same weights as the normal equation. To see how much we give up by only using linear models, we also trained a nonlinear gradient-boosting model~\cite{friedman2001}, which we only used for comparison.
+To check our understanding, we also implemented this ourselves with full-batch gradient descent on $J(w)$. Since $J$ is convex, gradient descent should end up at the same weights as the closed-form solution.
 
 \subsection{Experimental protocol}
 \label{sec:protocol}
 
-As planned in our proposal, we split the 4,008 cars at random into 70\% training (2,805 cars), 15\% validation (601) and 15\% test (602), using a fixed random seed so every result can be reproduced. Rather than training just one model, we trained a sequence of models where each step adds one new idea, so the change in score from one step to the next shows what that idea is worth. For every Ridge model, we tried penalties $\alpha$ from $10^{-3}$ to $10^{2}$ and kept the one with the lowest validation error. Because a 601-car validation set is noisy, we also scored every model with 5-fold cross-validation (CV) on the training and validation cars combined, and we picked the final model with the one-standard-error rule~\cite{hastie2009}: the simplest model whose average CV score is within one standard deviation of the best. The final model was then retrained on the training and validation cars and evaluated once on the test set. We report $R^2$ and RMSE on log price, the mean and median error in dollars, and the mean absolute percentage error (MAPE).
+As planned in our proposal, we split the 4,008 cars at random into 70\% training (2,805 cars), 15\% validation (601) and 15\% test (602), using a fixed random seed so every result can be reproduced. We ran the five experiments in Table~\ref{tab:results}, each changing one thing from an earlier one, so the change in score shows what that thing is worth. All five use the same parsed categories (brand, fuel type, transmission type, model family and model name).
 
-\section{Experimental Results}
+For the two Ridge models, we tried penalties $\alpha$ from $10^{-3}$ to $10^{2}$ and kept the one with the lowest validation error. Because a 601-car validation set is noisy, we also scored every model with 5-fold cross-validation (CV) on the training and validation cars combined, and we chose the model with the best average CV score as our final model. Finally, every model was retrained on the training and validation cars and evaluated once on the test set.
+
+To compare models that predict the price with models that predict its logarithm, we score every model on the same scale. Our main score is $R^2$ on log price, the fraction of the variation in (log) price that a model explains, where 1 would be perfect. We also report the median error in dollars and the mean absolute percentage error (MAPE). A model that predicts the price directly can predict a price of zero or less, which has no logarithm, so for scoring we raise such predictions to \$1,000 (they still count as large errors).
+
+\section{Preliminary Results}
 \label{sec:results}
 
-Table~\ref{tab:ladder} shows how our models improved step by step, with each row adding one thing to the row above it. Both scores are $R^2$ on log price, the fraction of the variation in price that a model explains (1 would be perfect). The training $R^2$ measures how well a model fits the cars it learned from, and the CV $R^2$ measures how well it predicts cars it has not seen. A big gap between the two means the model is memorizing the training cars.
+Table~\ref{tab:results} shows all five experiments. For reference, always predicting the median price gives a validation $R^2$ of 0 and a median error of \$16,500. The training $R^2$ measures how well a model fits the cars it learned from, and the CV $R^2$ how well it predicts cars it has not seen, so a big gap between the two means the model is memorizing its training cars.
 
 \begin{table}[H]
 \centering
 \small
-\begin{tabular}{lllcc}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{clllccccc}
 \toprule
-\# & Model & What changed & Training $R^2$ & CV $R^2$ \\
+& & & & & & \multicolumn{3}{c}{Test set} \\
+\cmidrule(l){7-9}
+\# & Model & Numeric features & Target & Train $R^2$ & CV $R^2$ & $R^2$ & Median error & MAPE \\
 \midrule
-1 & OLS & Age and mileage only & 0.552 & 0.550 \\
-2 & OLS & + engine specs and accident history & 0.723 & 0.718 \\
-3 & OLS & + brand, fuel and transmission & 0.813 & 0.803 \\
-3b & OLS & + exact model name & \textbf{0.971} & 0.797 \\
-5 & Ridge & Same features as 3b, now with Ridge & 0.941 & 0.844 \\
-7 & Ridge & + model family & 0.953 & 0.855 \\
-\textbf{8} & \textbf{Ridge} & \textbf{+ second-order age and mileage terms} & \textbf{0.964} & \textbf{0.887} \\
+1 & OLS & parsed & price & 0.862 & $0.434 \pm 0.127$ & 0.600 & \$5,200 & 30.3\% \\
+2 & OLS & parsed & log price & 0.977 & $0.854 \pm 0.027$ & 0.881 & \$3,312 & 20.0\% \\
+3 & OLS & transformed & log price & 0.978 & $0.867 \pm 0.021$ & 0.894 & \$3,374 & 18.9\% \\
+4 & Ridge ($\alpha = 1$) & parsed & log price & 0.961 & $0.875 \pm 0.016$ & 0.908 & \$3,359 & 17.9\% \\
+\textbf{5} & \textbf{Ridge ($\alpha = 1$)} & \textbf{transformed} & \textbf{log price} & \textbf{0.964} & $\mathbf{0.887 \pm 0.010}$ & \textbf{0.914} & \textbf{\$3,640} & \textbf{17.7\%} \\
 \bottomrule
 \end{tabular}
-\caption{How our models improved, step by step. Row 8 is our final model. Row numbers match the experiment numbers in our code.}
-\label{tab:ladder}
+\caption{Our five experiments. All $R^2$ values are on log price; CV is 5-fold cross-validation on the training and validation cars ($\pm$ one standard deviation across folds). Row 5 is our final model.}
+\label{tab:results}
 \end{table}
 
-Every group of features helps, but adding the exact model name to OLS (row 3b) pushed its training $R^2$ up to 0.971 without improving its CV $R^2$ at all, which is the overfitting we expected. Ridge with the same features (row 5) raised the CV $R^2$ to 0.844, and Figure~\ref{fig:alpha} shows how the size of the penalty controls this. Adding the model family (row 7) and the second-order age and mileage terms (row 8) improved the model further, while adding colors or the original MSRP did not help. Our own gradient descent also matched scikit-learn's OLS from row 3 to within 0.02\%.
+\textbf{Predicting log price (row 1 $\rightarrow$ 2)} made by far the biggest difference, raising the CV $R^2$ from 0.43 to 0.85. Fit to dollars, OLS spends its effort on the few very expensive cars, predicts a price below \$1,000 for 5.5\% of the validation cars, and its CV score swings widely from fold to fold ($\pm 0.127$).
+
+\textbf{Transforming the numeric features (2 $\rightarrow$ 3 and 4 $\rightarrow$ 5)} helped a little in both cases, raising the CV $R^2$ by about 0.01.
+
+\textbf{Ridge regularization (2 $\rightarrow$ 4 and 3 $\rightarrow$ 5)} also helped in both cases, by about 0.02. Both OLS models fit their training cars almost perfectly (training $R^2$ 0.98) but score about 0.12 lower in CV, which is the overfitting we expected. Ridge gives up a little training fit for a better CV score, and it halves the fold-to-fold spread of the final model. Figure~\ref{fig:alpha} shows how the penalty controls this: too little behaves like OLS, too much underfits, and $\alpha = 1$ worked best with both feature sets.
+
+The test set confirms the same ranking. Our final model (row 5) explains 91.4\% of the variance in log price on the 602 test cars, with a mean percentage error of 17.7\% (Figure~\ref{fig:pred}). Its median dollar error is about the same as rows 2--4, so most of its improvement comes from fewer large misses. Our own gradient descent reproduced this final model's predictions to within 0.0002 in log price.
 
 \begin{figure}[H]
 \centering
-\begin{minipage}{0.40\textwidth}
+\begin{minipage}{0.44\textwidth}
 \centering
 \includegraphics[width=\textwidth]{alpha_tuning.png}
-\caption{Validation error vs.\ the Ridge penalty $\alpha$. The dashed line is OLS with the model name.}
+\caption{Validation error vs.\ the Ridge penalty $\alpha$ for rows 4 and 5. Each dashed line is the matching OLS model (no penalty).}
 \label{fig:alpha}
-\end{minipage}\hspace{0.06\textwidth}
+\end{minipage}\hspace{0.04\textwidth}
 \begin{minipage}{0.40\textwidth}
 \centering
 \includegraphics[width=\textwidth]{pred_vs_actual.png}
@@ -189,39 +169,17 @@ Every group of features helps, but adding the exact model name to OLS (row 3b) p
 \end{minipage}
 \end{figure}
 
-On the 602 held-out test cars (Table~\ref{tab:test}), our final model explains 91.4\% of the variance in log price with a median error of \$3,640, and it beats both plain OLS and the nonlinear gradient-boosting model (Figure~\ref{fig:pred}). A simpler Ridge model without model names also shows what drives price: each year of age lowers the price by about 5.5\%, each doubling of the mileage by about 14\%, and a reported accident by about 9\%.
-
-\begin{table}[H]
-\centering
-\small
-\begin{tabular}{lccc}
-\toprule
-Model & Test $R^2$ & Median error & Mean \% error \\
-\midrule
-OLS with basic features (row 3) & 0.834 & \$4,882 & 26.4\% \\
-\textbf{Final Ridge model (row 8)} & \textbf{0.914} & \textbf{\$3,640} & \textbf{17.7\%} \\
-Gradient boosting (for comparison) & 0.896 & \$3,606 & 19.6\% \\
-\bottomrule
-\end{tabular}
-\caption{Results on the held-out test set (602 cars).}
-\label{tab:test}
-\end{table}
-
-\label{sec:msrp}
-Finally, on our second dataset of 9,831 new cars~\cite{kaggle_msrp}, the same approach reached a test $R^2$ of 0.976 with a mean percentage error of 7\%, since a manufacturer sets new-car prices directly from the car's specifications.
-
 \section{Conclusion and Future Plan}
 
-Overall, we found that linear regression can predict used-car prices well when it is given good features and the right amount of regularization. Our final Ridge model explains 91.4\% of the variance in log price on unseen cars with a typical error of \$3,640, beats both plain OLS and a nonlinear model, and the same approach carries over to new-car prices. For the rest of the project, we plan to:
+So far we have found that linear regression can predict used-car prices well once the text is parsed into useful features, the model predicts log price, and Ridge regularization keeps the many model-name weights in check. Our preliminary final model explains 91.4\% of the variance in log price on unseen cars. For the rest of the project, we plan to:
 
 \begin{itemize}
+\item \textbf{Original MSRP.} Add each car's original sticker price as a feature by matching listings to the Kaggle ``Car Features and MSRP'' dataset~\cite{kaggle_msrp}, and test whether it improves on knowing the car's model.
+\item \textbf{Interpretation.} Measure which attributes drive price, such as the price effect of a year of age or a reported accident.
 \item \textbf{Handle bad listings.} Use a Huber loss, which penalizes large errors less harshly than squared error, so mispriced listings pull less on the weights.
 \item \textbf{Brand-specific depreciation.} Add brand $\times$ age terms, since luxury cars may lose value faster than economy cars.
-\item \textbf{Prediction ranges.} Report a range such as ``\$30k $\pm$ 18\%'' instead of a single number.
-\item \textbf{Better MSRP matching.} Match more cars to their original MSRP, so that it can become a useful feature.
+\item \textbf{Nonlinear comparison.} Compare against a nonlinear model such as gradient boosting~\cite{friedman2001} with the same features, to see how much we give up by staying linear.
 \end{itemize}
-
-All of our code and instructions to reproduce these results are in our project repository.
 
 \begin{thebibliography}{99}
 

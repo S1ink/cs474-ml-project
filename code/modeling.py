@@ -1,39 +1,36 @@
 """
-Shared modeling tools for train_used_cars.py and train_new_cars.py.
+Shared modeling tools for train_used_cars.py.
 
-  load_clean      read a CSV written by preprocess.py
-  split           70 / 15 / 15 train / validation / test split
-  make_pipeline   preprocessing (impute, scale, one-hot) + a linear model
-  make_boosting   nonlinear reference model (gradient-boosted trees)
-  MedianBaseline  "model" that ignores the features
-  metrics         R^2 / RMSE on log price, dollar errors, % error
-  tune_alpha      choose the Ridge penalty on the validation set
-  cv_score        k-fold cross-validation score
-  group_cv_score  cross-validation holding out whole car models
-  select_final    one-standard-error rule for choosing the final model
-  build_experiments  turn a script's experiment list into models (tuning Ridge's alpha)
+  load_clean         read the CSV written by preprocess.py
+  split              70 / 15 / 15 train / validation / test split
+  make_pipeline      preprocessing (impute, scale, one-hot) + a linear model
+  DollarTarget       wrapper that fits a model on price in dollars instead of log(price)
+  MedianBaseline     "model" that ignores the features
+  metrics            R^2 / RMSE on log price, dollar errors, % error
+  tune_alpha         choose the Ridge penalty on the validation set
+  cv_score           k-fold cross-validation score
+  build_experiments  turn the script's experiment list into models (tuning Ridge's alpha)
 
-Every model predicts log(price) instead of price
-------------------------------------------------
-Prices are heavily right-skewed (used cars run from $2,000 to $1.95M). A linear
-model fit to raw dollars would spend all its effort on the few supercars. On the
-log scale a fixed error means a fixed *percentage* error, and multiplicative
-effects ("each year of age knocks ~X% off the price") become additive, which is
-exactly what a linear model can represent. Predictions are converted back to
-dollars with exp() when we report dollar errors.
+Every model is fit and scored on log(price)
+-------------------------------------------
+Prices are heavily right-skewed ($2,000 to $1.95M). On the log scale a fixed
+error means a fixed *percentage* error, and multiplicative effects ("each year
+of age knocks ~X% off the price") become additive, which is exactly what a
+linear model can represent. Whether predicting log(price) actually helps is
+one of the experiments, so the one model that predicts dollars directly is
+wrapped in DollarTarget, which converts its predictions to log price for
+scoring. That way every experiment is scored with exactly the same code.
+Predictions are converted back to dollars with exp() for the dollar metrics.
 """
 
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression, Ridge
-from sklearn.model_selection import GroupKFold, KFold, train_test_split
+from sklearn.model_selection import KFold, train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
-
-from gd import LinearRegressionGD
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 # Fixing the random seed makes the train/val/test split (and the CV folds)
 # identical on every run, so results are reproducible and comparable.
@@ -51,7 +48,7 @@ ALPHAS = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100]
 # ---------------------------------------------------------------- data
 
 def load_clean(path):
-    """Read a CSV written by preprocess.py.
+    """Read the CSV written by preprocess.py.
 
     Only empty cells count as missing (so a model named e.g. "NA" stays a
     string), and floats are parsed exactly as they were written.
@@ -73,8 +70,8 @@ def split(df):
 
 # ---------------------------------------------------------------- models
 
-def make_pipeline(num, cat, reg, min_freq=5):
-    """Build preprocessing + regression as one object, then fit `reg` on log(price).
+def make_pipeline(num, cat, reg):
+    """Build preprocessing + regression as one object.
 
     A scikit-learn Pipeline chains steps so that calling .fit() runs them in
     order and calling .predict() applies the *same* transformations to new
@@ -102,14 +99,12 @@ def make_pipeline(num, cat, reg, min_freq=5):
       categorical columns `cat`:
         OneHotEncoder turns a label into 0/1 columns, one per category,
         e.g. brand=BMW -> [brand_BMW=1, brand_Ford=0, brand_Toyota=0, ...].
-        Each category then gets its own coefficient (its own price bump).
-        min_frequency=min_freq lumps categories seen fewer than min_freq
-        times in training into a shared "infrequent" column, since a
-        coefficient learned from 1-2 cars is mostly noise.
-        handle_unknown='infrequent_if_exist': a category never seen in
-        training (e.g. a car model only in the test set) goes to that
-        "infrequent" column if the feature has one, and otherwise to all
-        zeros, instead of crashing.
+        Each category then gets its own coefficient (its own price bump),
+        even a model name seen only once in training: how well OLS and
+        Ridge cope with those rare columns is part of what we test.
+        handle_unknown='ignore': a category never seen in training (e.g. a
+        car model only in the test set) becomes all zeros instead of
+        crashing, so the model falls back on its other features.
 
       final step `reg`: the regression model (LinearRegression / LinearRegressionGD / Ridge).
     """
@@ -120,29 +115,32 @@ def make_pipeline(num, cat, reg, min_freq=5):
             ('scale', StandardScaler()),
         ]), num))
     if cat:
-        steps.append(('cat', OneHotEncoder(handle_unknown='infrequent_if_exist',
-                                           min_frequency=min_freq,
-                                           sparse_output=False), cat))
+        steps.append(('cat', OneHotEncoder(handle_unknown='ignore', sparse_output=False), cat))
     return Pipeline([('prep', ColumnTransformer(steps)), ('reg', reg)])
 
 
-def make_boosting(num, cat):
-    """Nonlinear *reference* model: gradient-boosted decision trees.
+class DollarTarget:
+    """Fit `model` on price in dollars, but take and return log prices like every other model.
 
-    Not part of the linear-regression study and never eligible to be the
-    final model. It answers one question: how much accuracy does restricting
-    ourselves to a linear model cost? Trees handle missing values and
-    categories natively, so the only preprocessing is turning category
-    labels into integer codes.
+    fit(X, y_log) trains the inner model on exp(y_log), i.e. the price itself.
+    predict(X) returns log(prediction). A linear model on dollars can predict a
+    price of zero or less (it happens for some cheap, old cars), which has no
+    logarithm, so predictions are first clipped to at least MIN_PRICE. This
+    only affects scoring; the clipped predictions are counted as the misses
+    they are.
     """
-    prep = ColumnTransformer([
-        ('num', 'passthrough', num),
-        ('cat', OrdinalEncoder(handle_unknown='use_encoded_value', unknown_value=-1,
-                               encoded_missing_value=-1), cat),
-    ])
-    reg = HistGradientBoostingRegressor(
-        random_state=SEED, categorical_features=list(range(len(num), len(num) + len(cat))))
-    return Pipeline([('prep', prep), ('reg', reg)])
+
+    MIN_PRICE = 1_000
+
+    def __init__(self, model):
+        self.model = model
+
+    def fit(self, X, y_log):
+        self.model.fit(X, np.exp(y_log))
+        return self
+
+    def predict(self, X):
+        return np.log(np.clip(self.model.predict(X), self.MIN_PRICE, None))
 
 
 class MedianBaseline:
@@ -216,15 +214,6 @@ def tune_alpha(make, alphas, train, val):
     return min(curve, key=curve.get), curve
 
 
-def _cv(model_fn, df, folds):
-    scores = []
-    for tr, te in folds:
-        a, b = df.iloc[tr], df.iloc[te]
-        m = model_fn().fit(a, log_price(a))
-        scores.append(metrics(log_price(b), m.predict(b))['r2_log'])
-    return np.mean(scores), np.std(scores)
-
-
 def cv_score(model_fn, df, k=5):
     """Mean / std of log-space R^2 under k-fold CV.
 
@@ -236,76 +225,41 @@ def cv_score(model_fn, df, k=5):
     folds tells us how much of a difference between two models is just
     noise: if two models differ by less than ~1 std, treat them as tied.
     """
-    return _cv(model_fn, df, KFold(k, shuffle=True, random_state=SEED).split(df))
+    scores = []
+    for tr, te in KFold(k, shuffle=True, random_state=SEED).split(df):
+        a, b = df.iloc[tr], df.iloc[te]
+        m = model_fn().fit(a, log_price(a))
+        scores.append(metrics(log_price(b), m.predict(b))['r2_log'])
+    return np.mean(scores), np.std(scores)
 
 
-def group_cv_score(model_fn, df, k=5, group='model'):
-    """Like cv_score, but all rows of a car model are held out together (GroupKFold).
-
-    The score is then for car models the regression has never seen, not
-    just for new trims/years of models it already knows.
-    """
-    return _cv(model_fn, df, GroupKFold(k).split(df, groups=df[group]))
-
-
-def is_reference(name):
-    """Reference (non-linear) experiments are reported but can't be selected as the final model."""
-    return name.startswith('R ')
-
-
-def select_final(cv):
-    """Pick the final model with the "one-standard-error rule".
-
-    Find the linear experiment with the best mean CV R^2, then choose the
-    *simplest* linear experiment (earliest in the ladder, i.e. fewest ideas
-    added) whose mean is within one fold-standard-deviation of that best.
-    Differences smaller than the fold-to-fold noise aren't real evidence, so
-    when two models are tied we take the simpler one.
-    """
-    linear = [n for n in cv if not is_reference(n)]
-    best = max(linear, key=lambda n: cv[n][0])
-    threshold = cv[best][0] - cv[best][1]
-    return next(n for n in linear if cv[n][0] >= threshold)
-
-
-# ---------------------------------------------------------------- experiment ladders
+# ---------------------------------------------------------------- experiments
 
 def build_experiments(ladder, train, val):
-    """Turn a ladder spec into {name: zero-arg factory returning an unfitted model}.
+    """Turn an experiment list into {name: zero-arg factory returning an unfitted model}.
 
-    `ladder` maps an experiment name to (kind, numeric features, categorical features):
-      'baseline'  MedianBaseline (features ignored)
-      'ols'       plain linear regression (sklearn's closed-form least squares)
-      'ols_gd'    the same, fit with our own gradient descent (gd.py)
-      'ridge'     Ridge regression; alpha is tuned on the validation set and
-                  appended to the name, e.g. "5 Ridge + model (a=1)"
-      'boost'     gradient-boosting reference model
-
-    Categories seen fewer than 5 times in training are pooled, except when
-    the exact model name is a feature: then every model keeps its own column
-    (min_freq=1), because handling those rare columns is exactly what the
-    model-name experiments test.
+    `ladder` maps an experiment name to (kind, target, numeric features, categorical features):
+      kind    'ols'    plain linear regression (sklearn's closed-form least squares)
+              'ridge'  Ridge regression; alpha is tuned on the validation set
+                       and appended to the name, e.g. "5 Ridge ... (a=1)"
+      target  'log'    fit on log(price), like every model in the end
+              'dollar' fit on price in dollars (wrapped in DollarTarget)
 
     Returns (experiments, {ridge experiment name: validation-RMSE-vs-alpha curve}).
     """
     exps, curves = {}, {}
-    for name, (kind, num, cat) in ladder.items():
-        min_freq = 1 if 'model' in cat else 5
-        if kind == 'baseline':
-            exps[name] = MedianBaseline
-        elif kind == 'ols':
-            exps[name] = lambda num=num, cat=cat, f=min_freq: make_pipeline(num, cat, LinearRegression(), f)
-        elif kind == 'ols_gd':
-            exps[name] = lambda num=num, cat=cat, f=min_freq: make_pipeline(num, cat, LinearRegressionGD(), f)
-        elif kind == 'ridge':
-            def make(a, num=num, cat=cat, f=min_freq):
-                return make_pipeline(num, cat, Ridge(alpha=a), f)
+    for name, (kind, target, num, cat) in ladder.items():
+        def make(a=None, num=num, cat=cat, kind=kind, target=target):
+            reg = LinearRegression() if kind == 'ols' else Ridge(alpha=a)
+            model = make_pipeline(num, cat, reg)
+            return DollarTarget(model) if target == 'dollar' else model
+        if kind == 'ridge':
             a, curves[name] = tune_alpha(make, ALPHAS, train, val)
             # make=make, a=a freezes the current loop values inside the lambda
             # (otherwise every lambda would see the last loop iteration's values).
             exps[f'{name} (a={a:g})'] = lambda make=make, a=a: make(a)
-        elif kind == 'boost':
-            exps[name] = lambda num=num, cat=cat: make_boosting(num, cat)
+        elif kind == 'ols':
+            exps[name] = make
         else:
             raise ValueError(f'unknown experiment kind {kind!r}')
     return exps, curves
@@ -325,17 +279,3 @@ def print_table(rows, title):
     for name, r in rows.items():
         print(f"{name:<40}" + ''.join(f"{r[c]:>13.3f}" if c.endswith('log') else f"{r[c]:>13,.0f}"
                                       if c.endswith('$') else f"{r[c]:>13.1f}" for c in cols))
-
-
-def top_coefficients(model, k=15):
-    """The k features with the largest coefficients (by absolute value).
-
-    Because the target is log(price), a coefficient c means "this feature
-    multiplies the price by e^c", i.e. a (e^c - 1) * 100% change:
-      - numeric features: per 1 standard deviation increase (they were scaled)
-      - one-hot features: having that category vs. the model's baseline
-    """
-    names = model.named_steps['prep'].get_feature_names_out()
-    coef = model.named_steps['reg'].coef_
-    order = np.argsort(-np.abs(coef))[:k]
-    return [(names[i], coef[i]) for i in order]
