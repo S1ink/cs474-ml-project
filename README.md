@@ -27,21 +27,20 @@ The target column in the clean file is `price`, in dollars. Missing values are l
 | `code/preprocess.py` | Source CSV → clean CSV: text parsing, numeric transformations, dropped row |
 | `code/train_used_cars.py` | The five experiments (feature lists and experiment list at the top) |
 | `code/modeling.py` | Shared pipeline, dollar-target wrapper, metrics, alpha tuning, cross-validation |
-| `code/gd.py` | Our own linear/Ridge regression by gradient descent |
 | `code/plots.py` | Report figures |
 
 ## Run
 
 ```bash
 python code/preprocess.py        # only needed if the source CSV or preprocess.py changes (~5 s)
-python code/train_used_cars.py   # all results (~5 min; ~2 of that is the gradient-descent check)
+python code/train_used_cars.py   # all results (~2 min)
 ```
 
 ## Test
 
 ```bash
-python -m pytest              # 50 fast tests on the real data (~20 s)
-python -m pytest -m slow      # also runs the experiment script end to end (~5 min)
+python -m pytest              # 47 fast tests on the real data (~20 s)
+python -m pytest -m slow      # also runs the experiment script end to end (~2 min)
 ```
 
 `test_clean_csv_is_up_to_date` fails if `preprocess.py` was changed without re-running it.
@@ -83,4 +82,4 @@ One row per experiment.
 | `median_ae_$` | Typical miss in dollars: half the cars are closer than this | $3,640 |
 | `mape_%` | Average miss as a % of the car's price | 17.7% |
 
-`train_used_cars.py` also prints these tables, the median-price baseline, how often experiment 1 predicts an impossible price, and a gradient-descent check (our `gd.py` should reproduce the final model's predictions to about 0.0002).
+`train_used_cars.py` also prints these tables, the median-price baseline, and how often experiment 1 predicts an impossible price.

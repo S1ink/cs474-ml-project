@@ -17,21 +17,16 @@ What this script does
 3. Re-score every experiment with 5-fold cross-validation (CV) on train+val;
    the experiment with the best mean CV score is the final model.
 4. Score every experiment once on the held-out test set (refit on train+val).
-5. Check that our own gradient-descent implementation (gd.py) reproduces the
-   final model.
-6. Save the results table to code/results/ and the figures to report/figures/.
+5. Save the results table to code/results/ and the figures to report/figures/.
 
-Run from the repository root:  python code/train_used_cars.py   (~3 minutes)
+Run from the repository root:  python code/train_used_cars.py   (~2 minutes)
 """
 
 import os
-import numpy as np
 import pandas as pd
-from sklearn.linear_model import Ridge
 
-from gd import LinearRegressionGD
 from modeling import (MedianBaseline, build_experiments, cv_score, load_clean, log_price,
-                      make_pipeline, metrics, print_table, split)
+                      metrics, print_table, split)
 from plots import plot_alpha_curves, plot_pred_vs_actual
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,24 +64,6 @@ DOLLAR_EXPERIMENT = '1 OLS, parsed features, $ target'
 # Each Ridge experiment and the OLS experiment with the same features (alpha = 0).
 OLS_TWIN = {'4 Ridge, parsed features': '2 OLS, parsed features, log target',
             '5 Ridge, transformed features': '3 OLS, transformed features'}
-
-
-def gradient_descent_check(final_alpha, train, val):
-    """Fit the final model with our own gradient descent (gd.py) and with sklearn's Ridge.
-
-    Both minimize the same convex loss, so they must reach the same weights
-    and make the same predictions. Takes ~2 minutes: with ~1,600 one-hot
-    columns the loss is badly conditioned, so descent needs many small steps.
-    """
-    y = log_price(train)
-    ours = make_pipeline(TRANSFORMED, CATEGORICAL,
-                         LinearRegressionGD(alpha=final_alpha, max_iter=200_000)).fit(train, y)
-    ref = make_pipeline(TRANSFORMED, CATEGORICAL, Ridge(alpha=final_alpha)).fit(train, y)
-    diff = np.abs(ours.predict(val) - ref.predict(val)).max()
-    print(f"\nGradient descent vs. sklearn Ridge (final model): "
-          f"{ours.named_steps['reg'].n_iter_} iterations, "
-          f"max |prediction difference| on validation = {diff:.1e} (log price)")
-    return diff
 
 
 def main():
@@ -140,11 +117,7 @@ def main():
         test_rows[name] = metrics(y_te, test_preds[name])
     print_table(test_rows, 'Test (refit on train+val)')
 
-    # Step 4: our gradient descent must reproduce the final model.
-    final_alpha = float(final.split('(a=')[1].rstrip(')'))
-    gradient_descent_check(final_alpha, train, val)
-
-    # Step 5: save the results table and figures.
+    # Step 4: save the results table and figures.
     results = pd.DataFrame({
         'train_r2_log': [train_rows[n]['r2_log'] for n in exps],
         'val_r2_log': [val_rows[n]['r2_log'] for n in exps],
@@ -154,9 +127,8 @@ def main():
     results = results.join(pd.DataFrame(test_rows).T.add_prefix('test_'))
     results.to_csv(os.path.join(OUT_DIR, 'results.csv'))
 
-    plot_pred_vs_actual(y_te, test_preds[final], f'Test set: {final}',
-                        os.path.join(FIG_DIR, 'pred_vs_actual.png'))
-    plot_alpha_curves(curves, {ridge: val_rows[ols]['rmse_log'] for ridge, ols in OLS_TWIN.items()},
+    plot_pred_vs_actual(y_te, test_preds[final], os.path.join(FIG_DIR, 'pred_vs_actual.png'))
+    plot_alpha_curves(curves, {ridge: (ols, val_rows[ols]['rmse_log']) for ridge, ols in OLS_TWIN.items()},
                       os.path.join(FIG_DIR, 'alpha_tuning.png'))
     print(f"\nSaved results to {os.path.normpath(OUT_DIR)} and figures to {os.path.normpath(FIG_DIR)}")
 

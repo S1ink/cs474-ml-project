@@ -1,4 +1,4 @@
-"""Tests for the modeling code: metrics, pipeline, dollar target, gradient descent, tuning, headline results."""
+"""Tests for the modeling code: metrics, pipeline, dollar target, tuning, headline results."""
 
 import numpy as np
 import pandas as pd
@@ -6,10 +6,9 @@ import pytest
 from sklearn.linear_model import LinearRegression, Ridge
 
 import modeling
-from gd import LinearRegressionGD
 from train_used_cars import CATEGORICAL, EXPERIMENTS, PARSED, TRANSFORMED
 
-# A smaller feature set (no family or model names), for fast exact-solution checks.
+# A smaller feature set (no family or model names), for fast checks.
 SMALL_NUM = ['age', 'log_miles', 'hp', 'liters', 'cylinders', 'turbo', 'n_speeds',
              'accident', 'clean_title', 'electric']
 SMALL_CAT = ['brand', 'fuel', 'trans_type']
@@ -92,30 +91,6 @@ def test_dollar_target_fits_on_dollars_and_returns_log():
 def test_dollar_target_clips_impossible_prices():
     m = modeling.DollarTarget(_Constant(-5_000.0)).fit(np.zeros((1, 1)), np.log([1e4]))
     np.testing.assert_allclose(m.predict(np.zeros((1, 1))), np.log(modeling.DollarTarget.MIN_PRICE))
-
-
-# ---------------------------------------------------------------- gradient descent
-
-@pytest.mark.parametrize('alpha, reference', [(0.0, LinearRegression()), (5.0, Ridge(alpha=5.0))])
-def test_gd_matches_closed_form_on_synthetic_data(alpha, reference):
-    rng = np.random.default_rng(0)
-    X = rng.normal(size=(500, 6)) * [1, 2, 0.5, 3, 1, 1] + [0, 1, -2, 0, 5, 0]
-    y = X @ [1.5, -2, 0.3, 0, 4, -1] + 7 + rng.normal(scale=0.1, size=500)
-    gd = LinearRegressionGD(alpha=alpha, tol=1e-10, max_iter=100_000).fit(X, y)
-    ref = reference.fit(X, y)
-    np.testing.assert_allclose(gd.coef_, ref.coef_, atol=1e-6)
-    assert gd.intercept_ == pytest.approx(ref.intercept_, abs=1e-6)
-    assert np.all(np.diff(gd.loss_history_) <= 1e-12)    # loss never goes up with step 1/L
-
-
-def test_gd_matches_sklearn_ridge_on_real_pipeline(splits):
-    # The full final-model check (~2 min) runs in train_used_cars.py; this is a fast
-    # version on fewer columns, with the final model's penalty (alpha = 1).
-    tr, va, _ = splits
-    y = np.log(tr['price'])
-    ours = modeling.make_pipeline(SMALL_NUM, SMALL_CAT, LinearRegressionGD(alpha=1)).fit(tr, y)
-    ref = modeling.make_pipeline(SMALL_NUM, SMALL_CAT, Ridge(alpha=1)).fit(tr, y)
-    assert np.abs(ours.predict(va) - ref.predict(va)).max() < 1e-3
 
 
 # ---------------------------------------------------------------- tuning / experiments

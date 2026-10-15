@@ -1,4 +1,4 @@
-"""Full run of the experiment script (slow: ~5 minutes). Run with  pytest -m slow
+"""Full run of the experiment script (slow: ~2 minutes). Run with  pytest -m slow
 
 Outputs are redirected to a temporary folder so these tests don't overwrite
 code/results/ or report/figures/.

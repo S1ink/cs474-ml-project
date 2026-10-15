@@ -106,7 +106,7 @@ def make_pipeline(num, cat, reg):
         car model only in the test set) becomes all zeros instead of
         crashing, so the model falls back on its other features.
 
-      final step `reg`: the regression model (LinearRegression / LinearRegressionGD / Ridge).
+      final step `reg`: the regression model (LinearRegression or Ridge).
     """
     steps = []
     if num:
