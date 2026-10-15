@@ -1,13 +1,10 @@
-"""Unit tests for the text-parsing helpers in train.py."""
+"""Unit tests for the text-parsing helpers in preprocess.py."""
 
 import numpy as np
 import pytest
 
-from train import first_number, model_family, trans_type
-
-HP = [r'([\d.]+)\s*HP']
-LITERS = [r'(\d+\.\d+)\s*L(?:iter)?\b']
-CYL = [r'(\d+)\s*Cylinder', r'\b[VIWH]-?(\d{1,2})\b', r'(?:Straight|Flat)\s*(\d+)']
+from preprocess import (CYLINDER_PATTERNS, HP_PATTERNS, LITER_PATTERNS, first_number,
+                        model_family, trans_type)
 
 
 @pytest.mark.parametrize('engine, hp, liters, cyl', [
@@ -20,9 +17,9 @@ CYL = [r'(\d+)\s*Cylinder', r'\b[VIWH]-?(\d{1,2})\b', r'(?:Straight|Flat)\s*(\d+
     ('', np.nan, np.nan, np.nan),
 ])
 def test_engine_parsing(engine, hp, liters, cyl):
-    np.testing.assert_equal(first_number(engine, HP), hp)
-    np.testing.assert_equal(first_number(engine, LITERS), liters)
-    np.testing.assert_equal(first_number(engine, CYL), cyl)
+    np.testing.assert_equal(first_number(engine, HP_PATTERNS), hp)
+    np.testing.assert_equal(first_number(engine, LITER_PATTERNS), liters)
+    np.testing.assert_equal(first_number(engine, CYLINDER_PATTERNS), cyl)
 
 
 @pytest.mark.parametrize('text, expected', [

@@ -7,15 +7,15 @@ code/results/ or report/figures/.
 import pandas as pd
 import pytest
 
-import car_features
-import train
+import train_new_cars
+import train_used_cars
 
 
 @pytest.mark.slow
-def test_train_main_runs(tmp_path, monkeypatch):
-    monkeypatch.setattr(train, 'OUT_DIR', str(tmp_path / 'results'))
-    monkeypatch.setattr(train, 'FIG_DIR', str(tmp_path / 'figures'))
-    train.main()
+def test_train_used_cars_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(train_used_cars, 'OUT_DIR', str(tmp_path / 'results'))
+    monkeypatch.setattr(train_used_cars, 'FIG_DIR', str(tmp_path / 'figures'))
+    train_used_cars.main()
     for f in ['val_results.csv', 'test_results.csv',
               'ridge_coefficients.csv', 'worst_test_predictions.csv']:
         assert (tmp_path / 'results' / f).exists(), f
@@ -27,8 +27,8 @@ def test_train_main_runs(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-def test_car_features_main_runs(tmp_path, monkeypatch):
-    monkeypatch.setattr(car_features, 'OUT_DIR', str(tmp_path))
-    car_features.main()
+def test_train_new_cars_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(train_new_cars, 'OUT_DIR', str(tmp_path))
+    train_new_cars.main()
     test = pd.read_csv(tmp_path / 'msrp_test_results.csv', index_col=0)
     assert test['r2_log'].max() > 0.95

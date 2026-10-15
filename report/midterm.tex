@@ -16,7 +16,7 @@
 \usepackage{booktabs}
 \usepackage{hyperref}
 
-% Figures are written to report/figures/ by code/train.py.
+% Figures are written to report/figures/ by code/train_used_cars.py.
 \graphicspath{{figures/}}
 
 \begin{document}
@@ -49,7 +49,7 @@ The used car market is large, and prices in it are notoriously hard to get a goo
 
 In order to begin, we framed this as a supervised regression task. The input is a car's specifications and history, and the label is its listing price. Following our proposal, the learning algorithm we chose was linear regression, which models the target as a weighted sum of features. Its coefficients are directly interpretable as the price effect of each feature, which is a secondary goal of this experiment. The linear regression we learned in class, which fits the weights by minimizing the residual sum of squares, is formally called ordinary least squares (OLS), and it is the first of the models we worked with. We also tried adding L2 regularization, a penalty on large weights, to the same model. Linear regression with this penalty is formally known as Ridge regression. Finally, we implemented gradient descent ourselves to confirm that it reproduces the closed-form OLS solution.
 
-Our main dataset is the Kaggle ``Used Car Price Prediction Dataset''~\cite{kaggle_used}, which has 4,009 used-car listings scraped from cars.com, covering 57 brands and model years 1974--2024, with prices from \$2,000 to \$1.95M (median \$31,000). Each listing gives brand, model, model year, mileage, fuel type, a free-text engine description, transmission, exterior and interior color, accident history, clean-title status and price. We also use two other related files. The first is a copy of this dataset with each car's original sticker price (MSRP) joined in where it could be matched, and the second is the Kaggle ``Car Features and MSRP'' dataset~\cite{kaggle_msrp} of 11,914 new cars, which we used to test whether our method generalizes.
+Our main dataset is the Kaggle ``Used Car Price Prediction Dataset''~\cite{kaggle_used}, which has 4,009 used-car listings scraped from cars.com, covering 57 brands and model years 1974--2024, with prices from \$2,000 to \$1.95M (median \$31,000). Each listing gives brand, model, model year, mileage, fuel type, a free-text engine description, transmission, exterior and interior color, accident history, clean-title status and price. We also use two related files. The first is the Kaggle ``Car Features and MSRP'' dataset~\cite{kaggle_msrp} of 11,914 new cars, which we used to test whether our method generalizes. The second is a copy of our main dataset in which an AI agent matched each listing, where possible, to that dataset to estimate the car's original sticker price (MSRP).
 
 We expected plain OLS to run into the overfitting issue we discussed in class when given the 1,898 distinct model names, since most of them appear only once, and we hoped Ridge regularization would fix this. We also expected age, mileage, brand and model to be the strongest predictors, and linear regression to explain most, but not all, of the variation in price.
 
@@ -65,23 +65,37 @@ Ridge regression was introduced by Hoerl and Kennard~\cite{hoerl1970} for exactl
 
 \subsection{Datasets}
 
-Table~\ref{tab:data} summarizes the three data files we used. The used-car listings are our main dataset. The MSRP-joined copy has the same 4,009 rows with an estimated original MSRP added, and our code checks that its rows line up exactly with the original before using it. The Car Features and MSRP dataset is used for a second, separate experiment (Section~\ref{sec:msrp}).
+Table~\ref{tab:data} summarizes the three source files we used. We never modify these files; all cleaning happens in our pre-processing code.
+
+\begin{itemize}
+\item \texttt{used\_cars.csv} is the Kaggle used-car dataset~\cite{kaggle_used} exactly as downloaded, and it is our main dataset.
+\item \texttt{new\_cars\_msrp.csv} is the Kaggle ``Car Features and MSRP'' dataset~\cite{kaggle_msrp} exactly as downloaded, with one row per make, model, year and trim of new cars from 1990--2017. We use it for a second, separate experiment (Section~\ref{sec:msrp}). We drop its 715 exact duplicate rows, since a duplicate could otherwise land in both the training and test sets, and its 1,368 rows from model years before 2001, most of which list a \$2,000 placeholder instead of a real MSRP. This leaves 9,831 cars.
+\item \texttt{used\_cars\_with\_msrp.csv} is not a downloaded dataset. It was produced by an AI agent, not by us, which matched each used-car listing to a car in \texttt{new\_cars\_msrp.csv} and added five columns to a copy of \texttt{used\_cars.csv}. Since we did not write the matching ourselves, we checked the file against both source datasets to determine how it was built:
+  \begin{itemize}
+  \item A listing is only matched to a car of the same brand, using a 0--100 similarity score between the two model names.
+  \item The match uses the same model year, or the nearest one within two years, since the new-car data ends in 2017.
+  \item The MSRP it reports is that of the \emph{first} trim listed for the matched model and year, which is not necessarily the listing's own trim.
+  \end{itemize}
+  1,720 listings were matched. Another 1,943 had no similar enough model name, and 346 are from brands missing from the new-car data, such as Jeep, RAM and Jaguar. Our code checks that the file's original columns are an exact row-for-row copy of \texttt{used\_cars.csv} before using it. We only keep matches with a similarity score of at least 90 and a real (non-placeholder) MSRP, because lower scores often pair a car with a different model (for example an SL-Class with an SLK-Class). This leaves 1,351 cars with an original MSRP.
+\end{itemize}
 
 \begin{table}[h]
 \centering
 \small
-\begin{tabular}{llrl}
+\begin{tabular}{llrrl}
 \toprule
-File & Content & Rows & Target \\
+File & Source & Rows & Used & Role \\
 \midrule
-\texttt{used\_cars.csv} & Used-car listings~\cite{kaggle_used} & 4,009 & listing price \\
-\texttt{used\_cars\_with\_msrp.csv} & Same rows + MSRP matched from~\cite{kaggle_msrp} & 4,009 & (MSRP used as a feature) \\
-\texttt{data.csv} & New cars, 1990--2017~\cite{kaggle_msrp} & 11,914 & MSRP \\
+\texttt{used\_cars.csv} & Kaggle~\cite{kaggle_used}, unmodified & 4,009 & 4,008 & main dataset (target: listing price) \\
+\texttt{used\_cars\_with\_msrp.csv} & \texttt{used\_cars.csv} + MSRP matched by an AI agent & 4,009 & 1,351 & original MSRP as a feature \\
+\texttt{new\_cars\_msrp.csv} & Kaggle~\cite{kaggle_msrp}, unmodified & 11,914 & 9,831 & second dataset (target: MSRP) \\
 \bottomrule
 \end{tabular}
-\caption{Data files used in this project.}
+\caption{Source data files. ``Used'' is the number of rows left after cleaning (for the MSRP join, the number of matches we trust).}
 \label{tab:data}
 \end{table}
+
+Our pre-processing script (\texttt{code/preprocess.py}) turns these into two clean files, one per dataset, that contain only the cars we use and only the features our models use. All of our training code reads only these clean files.
 
 \subsection{Pre-processing and feature engineering}
 
@@ -94,10 +108,16 @@ Most columns of the used-car data are free text (for example ``51,000 mi.'' or `
 \item \textbf{History and fuel.} Accident history and clean title became 0/1 flags (assuming a blank means ``not reported''), and cars were marked electric based on their engine text or brand.
 \item \textbf{Categories.} Brand, fuel type, transmission type, the exact model name (1,898 values) and a \emph{model family} (549 values, e.g.\ ``BMW M3'' for an ``M3 Competition'') are one-hot encoded, so each value gets its own 0/1 column.
 \item \textbf{Second-order terms.} We added $\text{age}^2$, $\log(\text{miles})^2$ and $\text{age}\times\log(\text{miles})$. The model is still linear in its weights, but it can now represent depreciation that slows down as a car ages.
-\item \textbf{Original MSRP.} We used $\log(\text{MSRP})$ from the joined file, but only for confident matches (1,351 of the cars).
+\item \textbf{Original MSRP.} We used $\log(\text{MSRP})$ from the joined file, but only for the 1,351 confident matches. For all other cars it counts as missing.
 \end{itemize}
 
-We also removed one listing, a 2005 Maserati Quattroporte Base listed at \$2.95M, which is clearly a typo. All of the remaining steps run inside a scikit-learn pipeline that learns its statistics \emph{only} from the training cars: missing numbers are filled with the training median (plus a 0/1 ``was missing'' column), numeric columns are standardized, and categories never seen in training map to an all-zero column instead of causing an error. This keeps information about the validation and test cars from leaking into training.
+We also removed one listing, a 2005 Maserati Quattroporte Base listed at \$2.95M, which is clearly a typo. Each of these steps either works on one car at a time or drops rows by a fixed rule, and none of them learns anything from the data. That means they can safely run once, before the data is split, and their output is the clean file described above. The steps that \emph{do} learn statistics from the data run inside a scikit-learn pipeline that is fit only on the training cars:
+\begin{itemize}
+\item missing numbers are filled with the training median, plus a 0/1 ``was missing'' column;
+\item numeric columns are standardized;
+\item a category never seen in training goes to a shared column for rare categories, or is ignored if that feature has no rare-category column, instead of causing an error.
+\end{itemize}
+This keeps information about the validation and test cars from leaking into training.
 
 \subsection{Models: linear regression and Ridge}
 

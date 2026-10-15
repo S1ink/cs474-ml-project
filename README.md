@@ -10,19 +10,45 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+## Data
+
+| File | What it is |
+|---|---|
+| `data/used_cars.csv` | Kaggle "Used Car Price Prediction Dataset", unmodified (4,009 listings) |
+| `data/new_cars_msrp.csv` | Kaggle "Car Features and MSRP" dataset, unmodified (11,914 new cars) |
+| `data/used_cars_with_msrp.csv` | `used_cars.csv` row-for-row plus 5 columns matching each listing to a model/year in `new_cars_msrp.csv`. Made by an AI agent, not by us; see `load_used_msrp` in `code/preprocess.py` for what the columns mean and which matches we use |
+| `data/processed/used_cars_clean.csv` | Made by `code/preprocess.py`: the 4,008 used cars we use, with only the features the experiments use |
+| `data/processed/new_cars_clean.csv` | Made by `code/preprocess.py`: the 9,831 new cars we use, with only the features the experiments use |
+
+The target column in both clean files is `price` (for new cars, the MSRP). Missing values are left blank; they're filled inside the model pipeline using training data only.
+
+## Code
+
+| File | Role |
+|---|---|
+| `code/preprocess.py` | Source CSVs → clean CSVs: text parsing, derived features, dropped rows |
+| `code/train_used_cars.py` | Main experiments (report rows 0–9, R): feature lists and experiment ladder at the top |
+| `code/train_new_cars.py` | Same study on the new-car dataset |
+| `code/modeling.py` | Shared pipeline, metrics, alpha tuning, cross-validation, final-model selection |
+| `code/gd.py` | Our own linear regression by gradient descent |
+| `code/plots.py` | Report figures |
+
 ## Run
 
 ```bash
-python code/train.py          # main results on data/used_cars.csv (~1 min)
-python code/car_features.py   # second dataset, data/data.csv (~2 min)
+python code/preprocess.py        # only needed if the source CSVs or preprocess.py change (~5 s)
+python code/train_used_cars.py   # main results (~1 min)
+python code/train_new_cars.py    # second dataset (~2 min)
 ```
 
 ## Test
 
 ```bash
-python -m pytest              # 48 fast tests on the real CSVs (~10 s)
-python -m pytest -m slow      # also runs both scripts end to end (a few minutes)
+python -m pytest              # 52 fast tests on the real CSVs (~5 s)
+python -m pytest -m slow      # also runs both training scripts end to end (~1 min)
 ```
+
+`test_clean_csvs_are_up_to_date` fails if `preprocess.py` was changed without re-running it.
 
 ## Interpreting the results
 
@@ -52,4 +78,4 @@ python -m pytest -m slow      # also runs both scripts end to end (a few minutes
 | `median_ae_$` | Typical miss in dollars: half the cars are closer than this | $3,640 |
 | `mape_%` | Average miss as a % of the car's price | 17.7% |
 
-`train.py` also prints these tables, plus a gradient-descent check (its predictions should match OLS to about 0.0002) and which model was picked as final.
+`train_used_cars.py` also prints these tables, plus a gradient-descent check (its predictions should match OLS to about 0.0002) and which model was picked as final.

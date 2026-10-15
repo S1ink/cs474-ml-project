@@ -1,22 +1,38 @@
 import pytest
 
-import car_features
-import train
+import modeling
+import preprocess
+import train_new_cars
+import train_used_cars
 
 
-# Loading and parsing the CSVs takes a couple of seconds, so each dataset is
-# loaded once per test session and shared. Tests must not modify these.
+# Loading the CSVs takes a moment, so each dataset is loaded once per test
+# session and shared. Tests must not modify these.
 
 @pytest.fixture(scope='session')
 def cars():
-    return train.load_data()
+    """The clean used-car CSV the experiments read."""
+    return modeling.load_clean(train_used_cars.DATA_PATH)
 
 
 @pytest.fixture(scope='session')
 def splits(cars):
-    return train.split(cars)
+    return modeling.split(cars)
 
 
 @pytest.fixture(scope='session')
-def msrp_cars():
-    return car_features.load_features()
+def new_cars():
+    """The clean new-car CSV the experiments read."""
+    return modeling.load_clean(train_new_cars.DATA_PATH)
+
+
+@pytest.fixture(scope='session')
+def built_used():
+    """Used cars rebuilt from the source CSVs by preprocess.py."""
+    return preprocess.build_used_cars()
+
+
+@pytest.fixture(scope='session')
+def built_new():
+    """New cars rebuilt from the source CSVs by preprocess.py."""
+    return preprocess.build_new_cars()
