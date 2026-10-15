@@ -70,7 +70,7 @@ Ridge regression was introduced by Hoerl and Kennard~\cite{hoerl1970} for the pr
 
 Each of the 4,009 listings has twelve columns: brand, model, model year, mileage, fuel type, engine, transmission, exterior color, interior color, accident history, clean-title status and price. Apart from the model year, every column is stored as text, for example ``51,000 mi.'', ``\$10,300'' or ``300.0HP 3.7L V6 Cylinder Engine Flex Fuel Capability''. We made only one change to the data itself: we removed a 2005 Maserati Quattroporte listed at \$2.95M, which is clearly a typo: the other 2006--2007 Quattroportes in the dataset list for \$8,000--\$18,000. This leaves 4,008 cars. The next section describes how we transformed the raw data into features our model could work with directly.
 
-\subsection{Pre-processing and feature engineering}
+\subsection{Pre-processing and Feature Engineering}
 
 We pre-process the data in two stages, shown for one real listing in Figure~\ref{fig:features}.
 
@@ -144,7 +144,7 @@ This keeps information about the validation and test cars from leaking into trai
 
 % Keep Figure 1 above this subsection rather than in the middle of its text.
 \FloatBarrier
-\subsection{Models: linear regression and Ridge}
+\subsection{Models: Linear Regression and Ridge}
 
 All of our models predict the target $y$ (the price or its logarithm) as a weighted sum of the features, $\hat{y} = w^\top x + b$. OLS chooses the weights that minimize the residual sum of squares on the training cars,
 \[
@@ -160,7 +160,7 @@ w = (X^\top X + \alpha I)^{-1} X^\top y .
 \]
 The penalty keeps a weight small unless the data strongly supports it, which is exactly what a model name seen only once needs. The strength $\alpha$ sets the trade-off between fitting the training cars and keeping the weights small: $\alpha = 0$ gives back plain OLS, and a very large $\alpha$ shrinks every weight toward zero.
 
-\subsection{Experimental protocol}
+\subsection{Experiments}
 \label{sec:protocol}
 
 As planned in our proposal, we split the 4,008 cars at random into 70\% training (2,805 cars), 15\% validation (601) and 15\% test (602), using a fixed random seed so every result can be reproduced. All models were built with the scikit-learn library~\cite{sklearn}. We ran the five experiments in Table~\ref{tab:results}, each changing one thing from an earlier one, so the change in score shows what that thing is worth. All five use the same parsed categories (brand, fuel type, transmission type, model family and model name).
