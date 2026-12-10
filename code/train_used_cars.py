@@ -14,26 +14,20 @@ What this script does
      - transforming the numeric features                 (2 -> 3, 4 -> 5)
      - Ridge regularization instead of plain OLS          (2 -> 4, 3 -> 5)
    Ridge's penalty alpha is tuned on the validation set.
-   Then train gradient boosting models (GBM_EXPERIMENTS, see gbm.py) on the
-   same split, to measure what a nonlinear model gains over the linear ones;
-   their tree settings are also tuned on the validation set.
 3. Re-score every experiment with 5-fold cross-validation (CV) on train+val;
-   the linear experiment with the best mean CV score is the final model.
+   the experiment with the best mean CV score is the final model.
 4. Score every experiment once on the held-out test set (refit on train+val).
 5. Save the results table to code/results/ and the figures to report/figures/.
 
-Run from the repository root:  python code/train_used_cars.py   (~1.5 minutes on 12 cores)
+Run from the repository root:  python code/train_used_cars.py   (~2 minutes)
 """
 
 import os
-import numpy as np
 import pandas as pd
 
-import gbm
-from modeling import (MedianBaseline, build_experiments, cv_score, find, load_clean, log_price,
+from modeling import (MedianBaseline, build_experiments, cv_score, load_clean, log_price,
                       metrics, print_table, split)
-from plots import (plot_alpha_curves, plot_gbm_tuning, plot_importance, plot_partial_dependence,
-                   plot_pred_vs_actual)
+from plots import plot_alpha_curves, plot_pred_vs_actual
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(HERE, '..', 'data', 'processed', 'used_cars_clean.csv')
@@ -71,21 +65,6 @@ DOLLAR_EXPERIMENT = '1 OLS, parsed features, $ target'
 OLS_TWIN = {'4 Ridge, parsed features': '2 OLS, parsed features, log target',
             '5 Ridge, transformed features': '3 OLS, transformed features'}
 
-# Gradient boosting (nonlinear) experiments, all on log price.
-# name: (numeric features, categorical features); see gbm.build_gbm_experiments.
-#   6 vs 5  nonlinear vs. our final linear model
-#   7 vs 6  without the exact model name: does GBM gain from learning interactions
-#           (curved depreciation, brand x age, ...) or from memorizing model names?
-#   8 vs 6  transformed numbers: should change little, since a tree only uses
-#           the order of a feature's values (only age x log miles is new information)
-GBM_EXPERIMENTS = {
-    '6 GBM, parsed features':      (PARSED, CATEGORICAL),
-    '7 GBM, no model name':        (PARSED, [c for c in CATEGORICAL if c != 'model']),
-    '8 GBM, transformed features': (TRANSFORMED, CATEGORICAL),
-}
-# The pair compared in the interpretation figures: final linear model vs. main GBM.
-COMPARE = ('5 ', '6 ')
-
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -104,11 +83,6 @@ def main():
     # Comparing the two shows overfitting: a model that scores far better on
     # train than on validation has memorized the training cars.
     exps, curves = build_experiments(EXPERIMENTS, train, val)
-    linear = list(exps)
-    gbm_exps, gbm_curves, gbm_chosen = gbm.build_gbm_experiments(GBM_EXPERIMENTS, train, val)
-    for name, params in gbm_chosen.items():
-        print(f"{name}: chose {params}")
-    exps.update(gbm_exps)
     y_tr, y_val = log_price(train), log_price(val)
     train_rows, val_rows = {}, {}
     for name, make in exps.items():
@@ -130,18 +104,16 @@ def main():
     for name, make in exps.items():
         cv[name] = cv_score(make, trainval)
         print(f"{name:<40}{cv[name][0]:>8.3f} +/- {cv[name][1]:.3f}")
-    final = max(linear, key=lambda n: cv[n][0])
-    print(f"\nFinal model (best mean CV R^2 among the linear models): {final}")
-    print(f"Best of all models: {max(cv, key=lambda n: cv[n][0])}")
+    final = max(cv, key=lambda n: cv[n][0])
+    print(f"\nFinal model (best mean CV R^2): {final}")
 
     # Step 3: test set. Every experiment is refit on train+val (so it learns
     # from as much data as possible) and scored once on the 602 test cars.
     # Only the final model was chosen with CV; the others are for comparison.
     y_te = log_price(test)
-    test_rows, test_preds, fitted = {}, {}, {}
+    test_rows, test_preds = {}, {}
     for name, make in exps.items():
-        fitted[name] = make().fit(trainval, log_price(trainval))
-        test_preds[name] = fitted[name].predict(test)
+        test_preds[name] = make().fit(trainval, log_price(trainval)).predict(test)
         test_rows[name] = metrics(y_te, test_preds[name])
     print_table(test_rows, 'Test (refit on train+val)')
 
@@ -158,28 +130,6 @@ def main():
     plot_pred_vs_actual(y_te, test_preds[final], os.path.join(FIG_DIR, 'pred_vs_actual.png'))
     plot_alpha_curves(curves, {ridge: (ols, val_rows[ols]['rmse_log']) for ridge, ols in OLS_TWIN.items()},
                       os.path.join(FIG_DIR, 'alpha_tuning.png'))
-
-    # Step 5: linear vs. nonlinear. The final linear model and the main GBM,
-    # both refit on train+val: what each relies on (permutation importance on
-    # the test cars) and how each prices age and mileage (partial dependence).
-    pair = {n: fitted[n] for n in (find(exps, p) for p in COMPARE)}
-    plot_gbm_tuning(gbm_curves, (find(exps, COMPARE[0]), val_rows[find(exps, COMPARE[0])]['rmse_log']),
-                    os.path.join(FIG_DIR, 'gbm_tuning.png'))
-    importances = {n: gbm.permutation_importance(m, test) for n, m in pair.items()}
-    print("\n=== Permutation importance on test (drop in R^2, log price) ===")
-    print(f"{'column':<14}" + ''.join(f"{n[:30]:>32}" for n in pair))
-    for col in sorted(gbm.SOURCE_COLUMNS, key=lambda c: -importances[find(exps, COMPARE[1])][c][0]):
-        print(f"{col:<14}" + ''.join(f"{importances[n][col][0]:>32.3f}" for n in pair))
-    plot_importance(importances, os.path.join(FIG_DIR, 'importance.png'))
-    # Sweep the middle 98% of the cars: outside it, both models extrapolate
-    # (e.g. Ridge's log-mileage terms are far outside their range at 0 miles).
-    q = lambda col, p: trainval[col].quantile(p)
-    sweeps = {'Age (years)': ('age', np.arange(int(q('age', 0.01)), int(q('age', 0.99)) + 1)),
-              'Mileage': ('miles', np.linspace(q('miles', 0.01), q('miles', 0.99), 40))}
-    plot_partial_dependence(
-        {label: (grid, {n: gbm.partial_dependence(m, test, col, grid) for n, m in pair.items()})
-         for label, (col, grid) in sweeps.items()},
-        os.path.join(FIG_DIR, 'partial_dependence.png'))
     print(f"\nSaved results to {os.path.normpath(OUT_DIR)} and figures to {os.path.normpath(FIG_DIR)}")
 
 

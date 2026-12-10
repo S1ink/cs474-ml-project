@@ -20,7 +20,7 @@ def test_clean_csv_is_up_to_date(cars, built_used):
 def test_clean_csv_has_exactly_the_features_used(cars):
     """Every column is used by some experiment, and every experiment's columns exist."""
     used = {c for _, _, num, cat in train_used_cars.EXPERIMENTS.values() for c in num + cat}
-    used |= {c for num, cat in train_used_cars.GBM_EXPERIMENTS.values() for c in num + cat}
+    used |= {c for num, cat in train_final.GBM_EXPERIMENTS.values() for c in num + cat}
     used |= {c for kw in train_final.EXPERIMENTS.values()
              for c in kw.get('num', train_used_cars.TRANSFORMED) + kw.get('cat', train_used_cars.CATEGORICAL)}
     used |= set(train_final.SPLINE_COLS)

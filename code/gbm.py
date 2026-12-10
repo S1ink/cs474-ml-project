@@ -3,7 +3,6 @@ Gradient boosting: the nonlinear model we compare our linear models against.
 
   make_gbm_pipeline       preprocessing (category encoding only) + HistGradientBoostingRegressor
   tune_gbm                choose tree size, leaf size, L2 penalty and number of trees on the validation set
-  build_gbm_experiments   turn the script's GBM experiment list into models
   set_column              copy of the cars with one column changed and its derived columns recomputed
   permutation_importance  how much test R^2 drops when one source column is shuffled
   partial_dependence      average predicted log price as one column is swept over a grid
@@ -144,24 +143,6 @@ def tune_gbm(num, cat, train, val, grid=GRID, max_trees=MAX_TREES):
     best = min(range(len(grid)), key=lambda i: curves[i].min())
     n_trees = int(curves[best].argmin()) + 1
     return {**grid[best], 'max_iter': n_trees}, curves[best]
-
-
-def build_gbm_experiments(ladder, train, val, grid=GRID, max_trees=MAX_TREES):
-    """Turn a GBM experiment list into {name: zero-arg factory returning an unfitted model}.
-
-    `ladder` maps an experiment name to (numeric features, categorical
-    features). Settings are tuned on the validation set and the number of
-    trees is appended to the name, e.g. "6 GBM, parsed features (n=640)".
-
-    Returns (experiments, {name: validation curve}, {name: chosen settings}).
-    """
-    exps, curves, chosen = {}, {}, {}
-    for name, (num, cat) in ladder.items():
-        params, curves[name] = tune_gbm(num, cat, train, val, grid, max_trees)
-        chosen[name] = params
-        exps[f"{name} (n={params['max_iter']})"] = \
-            lambda num=num, cat=cat, params=params: make_gbm_pipeline(num, cat, **params)
-    return exps, curves, chosen
 
 
 # ---------------------------------------------------------------- interpretation

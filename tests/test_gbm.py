@@ -6,7 +6,8 @@ import pytest
 
 import gbm
 import modeling
-from train_used_cars import CATEGORICAL, GBM_EXPERIMENTS, PARSED
+from train_final import GBM_EXPERIMENTS
+from train_used_cars import CATEGORICAL, PARSED
 
 # Few trees keep these tests fast; the headline test uses the settings the
 # full script chooses.
@@ -69,9 +70,9 @@ def test_set_column_recomputes_derived_columns_like_preprocess(cars):
 
 
 def test_unused_column_has_zero_importance(splits):
-    """Experiment 7 never sees `model`, so shuffling it must change nothing."""
+    """Experiment I never sees `model`, so shuffling it must change nothing."""
     tr, _, te = splits
-    num, cat = GBM_EXPERIMENTS['7 GBM, no model name']
+    num, cat = GBM_EXPERIMENTS['I']
     model = gbm.make_gbm_pipeline(num, cat, **FAST).fit(tr, np.log(tr['price']))
     imp = gbm.permutation_importance(model, te, cols=['model', 'age'], n_repeats=2)
     assert imp['model'] == (0.0, 0.0)
@@ -79,7 +80,7 @@ def test_unused_column_has_zero_importance(splits):
 
 
 def test_gbm_test_performance(splits):
-    """Regression guard on experiment 6's held-out test score (settings as chosen by the full script)."""
+    """Regression guard on experiment G's held-out test score (settings as chosen by the full script)."""
     tr, va, te = splits
     trainval = pd.concat([tr, va])
     model = gbm.make_gbm_pipeline(PARSED, CATEGORICAL, max_iter=1067, max_leaf_nodes=7,

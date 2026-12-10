@@ -1,6 +1,8 @@
 """
-Final report, preprocessing improvements: experiments A-F, all starting from the midterm's
-final model (row 5: Ridge, transformed features, log price).
+Final report experiments.
+
+Preprocessing improvements, A-F, all starting from the midterm's final model (row 5: Ridge,
+transformed features, log price):
 
   A  + MSRP, matched within 2 model years        log of the original sticker price
   B  + MSRP, nearest year of the model line      same, but newer cars may use the 2017 price
@@ -9,8 +11,15 @@ final model (row 5: Ridge, transformed features, log price).
   E  + trim words                                0/1 column per word in the model name
   F  B + D + E                                   the new final model
 
-Same split, alpha tuning, CV and scoring as train_used_cars.py. Also prints paired comparisons
-against row 5, the error analysis, and the interpretation of model F.
+Linear vs. nonlinear, G-I: gradient boosting (gbm.py), compared against F:
+
+  G  GBM, listing features only                  the same data as row 5
+  H  GBM + MSRP                                  the same data as F
+  I  H without the exact model name              does GBM learn interactions, or memorize names?
+
+Same split, tuning (Ridge's alpha, GBM's tree settings), CV and scoring as train_used_cars.py.
+Also prints paired comparisons against row 5 and F, the error analysis, and the interpretation
+of model F and of F vs. H.
 
 Run from the repository root:  python code/train_final.py   (~20 min on 2 cores)
 """
@@ -32,8 +41,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, SplineTransformer, StandardScaler
 from threadpoolctl import threadpool_limits
 
+import gbm
 from modeling import ALPHAS, SEED, cv_score, load_clean, log_price, make_pipeline, metrics, split, tune_alpha
-from plots import BLUE, ORANGE, GRAY, INK, FIGSIZE, _save, _style, plot_pred_vs_actual
+from plots import (BLUE, ORANGE, GRAY, INK, FIGSIZE, _save, _style, plot_gbm_tuning, plot_importance,
+                   plot_partial_dependence, plot_pred_vs_actual)
 from train_used_cars import CATEGORICAL, DATA_PATH, FIG_DIR, OUT_DIR, PARSED, TRANSFORMED
 
 # Transformed features without the squared terms, which the splines replace.
@@ -85,14 +96,24 @@ EXPERIMENTS = {
 }
 
 
-def run(name, kw, train, val, test):
+# Gradient boosting experiments: name: (numeric features, categorical features). Trees only use
+# the order of a number, so they get the parsed numbers; splines and word columns are for the
+# linear model (gbm.py target-encodes the model name instead).
+GBM_EXPERIMENTS = {
+    'G': (PARSED, CATEGORICAL),
+    'H': (PARSED + ['log_msrp_any'], CATEGORICAL),
+    'I': (PARSED + ['log_msrp_any'], [c for c in CATEGORICAL if c != 'model']),
+}
+GBM_LABELS = {'G': 'G: GBM', 'H': 'H: GBM + MSRP', 'I': 'I: H without model name'}
+
+
+def evaluate(name, make, info, train, val, test):
+    """Score the model `make` builds: train fit, 5-fold CV, 25 paired folds, test (refit on train + val)."""
     with threadpool_limits(1):
         tv = pd.concat([train, val])
-        alpha, curve = tune_alpha(lambda a: make_model(a, **kw), ALPHAS, train, val)
-        make = lambda: make_model(alpha, **kw)
         mean, std = cv_score(make, tv)
         m = make().fit(train, log_price(train))
-        r = dict(alpha=alpha, train=metrics(log_price(train), m.predict(train))['r2_log'],
+        r = dict(**info, train=metrics(log_price(train), m.predict(train))['r2_log'],
                  n_cols=int(m[:-1].transform(train.head(2)).shape[1]), cv=mean, cv_std=std)
         rep = []
         for tr, te in RepeatedKFold(n_splits=5, n_repeats=5, random_state=SEED).split(tv):
@@ -101,6 +122,19 @@ def run(name, kw, train, val, test):
         pred = make().fit(tv, log_price(tv)).predict(test)
         r['test'] = {k: float(v) for k, v in metrics(log_price(test), pred).items()}
     return name, r, rep, pred
+
+
+def run(name, kw, train, val, test):
+    """A Ridge experiment: tune alpha on the validation set, then evaluate."""
+    with threadpool_limits(1):
+        alpha, curve = tune_alpha(lambda a: make_model(a, **kw), ALPHAS, train, val)
+    return evaluate(name, lambda: make_model(alpha, **kw), dict(alpha=alpha), train, val, test)
+
+
+def run_gbm(name, num, cat, params, train, val, test):
+    """A GBM experiment with tree settings already tuned (gbm.tune_gbm)."""
+    return evaluate(name, lambda: gbm.make_gbm_pipeline(num, cat, **params), dict(params=params),
+                    train, val, test)
 
 
 # ------------------------------------------------------------------ interpretation
@@ -187,13 +221,24 @@ def main():
     R = {'coverage': {c: float(df[c].notna().mean()) for c in ('log_msrp_near', 'log_msrp_any')}}
 
     # ---------------- experiments
+    # GBM tree settings are tuned on the validation set first (one candidate per core).
+    gbm_tuned = {n: gbm.tune_gbm(num, cat, train, val) for n, (num, cat) in GBM_EXPERIMENTS.items()}
+    jobs = [delayed(run)(n, kw, train, val, test) for n, kw in EXPERIMENTS.items()]
+    jobs += [delayed(run_gbm)(n, *GBM_EXPERIMENTS[n], gbm_tuned[n][0], train, val, test) for n in GBM_EXPERIMENTS]
     res, reps, preds = {}, {}, {}
-    for name, r, rep, pred in Parallel(n_jobs=-1, return_as='generator')(
-            delayed(run)(n, kw, train, val, test) for n, kw in EXPERIMENTS.items()):
+    for name, r, rep, pred in Parallel(n_jobs=-1, return_as='generator')(jobs):
         d = np.array(rep) - np.array(reps.get('5', rep))
         r.update(gain=float(d.mean()), gain_std=float(d.std()), wins=int((d > 0).sum()))
         res[name], reps[name], preds[name] = r, rep, pred
         print(name, r, flush=True)
+    # Every experiment against F too, on the same 25 folds (the comparison for G-I).
+    for name, r in res.items():
+        d = np.array(reps[name]) - np.array(reps['F'])
+        r.update(gain_F=float(d.mean()), gain_F_std=float(d.std()), wins_F=int((d > 0).sum()))
+    print(f"\n{'':<3}{'CV R^2':>16}{'vs 5':>8}{'vs F':>8}{'wins vs F':>11}{'test R^2':>10}{'median $':>10}")
+    for name, r in res.items():
+        print(f"{name:<3}{r['cv']:>8.3f} +/- {r['cv_std']:.3f}{r['gain']:>+8.3f}{r['gain_F']:>+8.3f}"
+              f"{r['wins_F']:>8}/25{r['test']['r2_log']:>10.3f}{r['test']['median_ae_$']:>10,.0f}")
     R['experiments'] = res
 
     # Midterm rows needed for the error analysis.
@@ -210,7 +255,7 @@ def main():
     r2 = lambda i, k: metrics(y[i], preds[k][i])['r2_log']
     mape = lambda i, k: 100 * np.mean(np.abs(np.exp(preds[k][i]) - price[i]) / price[i])
     R['test_diff'] = {f'{a}->{b}': dict(r2=boot(a, b, r2), median=boot(a, b, med), mape=boot(a, b, mape))
-                      for a, b in [('5', 'F'), ('2', '5')]}
+                      for a, b in [('5', 'F'), ('2', '5'), ('F', 'G'), ('F', 'H')]}
     print(json.dumps(R['test_diff'], indent=1))
 
     # ---------------- error analysis (test set)
@@ -319,6 +364,32 @@ def main():
     ax.axhline(0, ls='--', color=INK, lw=1); ax.set_xscale('log'); ax.set_ylim(-100, 200)
     ax.set_xlabel('Actual price ($)', fontsize=9, color=INK); ax.set_ylabel('Error (% of actual price)', fontsize=9, color=INK)
     _save(fig, os.path.join(FIG_DIR, 'error_vs_price.png'))
+
+    # ---------------- linear vs. nonlinear: F against the GBM with the same data (H)
+    fit_tv = lambda m: m.fit(tv, log_price(tv))
+    pair = {'F: Ridge (final linear)': fit_tv(make_model(res['F']['alpha'], **EXPERIMENTS['F'])),
+            GBM_LABELS['H']: fit_tv(gbm.make_gbm_pipeline(*GBM_EXPERIMENTS['H'], **gbm_tuned['H'][0]))}
+    f_val = make_model(res['F']['alpha'], **EXPERIMENTS['F']).fit(train, log_price(train))
+    plot_gbm_tuning({GBM_LABELS[n]: curve for n, (_, curve) in gbm_tuned.items()},
+                    ('F: Ridge (final linear)', metrics(log_price(val), f_val.predict(val))['rmse_log']),
+                    os.path.join(FIG_DIR, 'gbm_tuning.png'))
+    # Which columns each model relies on: drop in test R^2 when one is shuffled.
+    imp = {n: gbm.permutation_importance(m, test, cols=gbm.SOURCE_COLUMNS + ['log_msrp_any'])
+           for n, m in pair.items()}
+    plot_importance(imp, os.path.join(FIG_DIR, 'importance.png'))
+    # How each prices age and mileage, averaged over the test cars (middle 98% of the range).
+    q = lambda col, p: tv[col].quantile(p)
+    sweeps = {'Age (years)': ('age', np.arange(int(q('age', 0.01)), int(q('age', 0.99)) + 1)),
+              'Mileage': ('miles', np.linspace(q('miles', 0.01), q('miles', 0.99), 40))}
+    pdep = {label: (grid, {n: gbm.partial_dependence(m, test, col, grid) for n, m in pair.items()})
+            for label, (col, grid) in sweeps.items()}
+    plot_partial_dependence(pdep, os.path.join(FIG_DIR, 'partial_dependence.png'))
+    R['gbm'] = {'params': {n: p for n, (p, _) in gbm_tuned.items()}, 'importance': imp,
+                'partial_dependence': {label: {'grid': [float(x) for x in grid],
+                                               **{n: [float(v) for v in pd_] for n, pd_ in curves.items()}}
+                                       for label, (grid, curves) in pdep.items()}}
+    print(json.dumps(R['gbm']['importance'], indent=0))
+    json.dump(R, open(os.path.join(OUT_DIR, 'final.json'), 'w'), indent=1)
 
 
 if __name__ == '__main__':
