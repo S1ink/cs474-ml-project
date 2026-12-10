@@ -187,15 +187,16 @@ def effects(seed, tv, alpha_f, alpha_c):
     return out
 
 
-def cv_errors(tv, res):
+def cv_errors(tv, makers):
+    """Median errors by group of cars, from 5-fold CV predictions. makers: name -> function returning a fresh model."""
     o = tv[['price', 'age']].copy()
     y = log_price(tv)
     o['seen'] = ''
-    for k in ('5', 'F'):
+    for k, make in makers.items():
         e = np.zeros(len(tv))
         for tr, te in KFold(5, shuffle=True, random_state=SEED).split(tv):
             a, b = tv.iloc[tr], tv.iloc[te]
-            e[te] = make_model(res[k]['alpha'], **EXPERIMENTS[k]).fit(a, log_price(a)).predict(b) - y[te]
+            e[te] = make().fit(a, log_price(a)).predict(b) - y[te]
             o.iloc[te, o.columns.get_loc('seen')] = np.where(b['model'].isin(a['model']), 'exact model seen', np.where(b['family'].isin(a['family']), 'family seen only', 'neither seen'))
         o[f'e{k}'] = e
     o['bracket'] = pd.cut(o['price'], [0, 10e3, 20e3, 35e3, 60e3, 1e7], labels=['<10k', '10-20k', '20-35k', '35-60k', '>60k'], right=False)
@@ -205,7 +206,7 @@ def cv_errors(tv, res):
     for by in ('all', 'bracket', 'old', 'seen'):
         for g, d in o.groupby(by, observed=True):
             r = dict(by=by, group=str(g), n=len(d))
-            for k in ('5', 'F'):
+            for k in makers:
                 err = np.exp(d[f'e{k}']) - 1
                 r.update({f'pct_{k}': float(100 * err.abs().median()), f'usd_{k}': float((err.abs() * d['price']).median()), f'bias_{k}': float(100 * err.median())})
             rows.append(r)
@@ -291,7 +292,11 @@ def main():
 
     # The same breakdown on cross-validation predictions of all 3,406 training + validation cars (each car is
     # predicted by a model that has not seen it). Less noisy than the 602 test cars, so the report uses this one.
-    R['errors_cv'] = cv_errors(tv, res)
+    # Row H too, to see whether boosting's flatter age curve (partial_dependence.png) prices old cars better.
+    R['errors_cv'] = cv_errors(tv, {
+        '5': lambda: make_model(res['5']['alpha'], **EXPERIMENTS['5']),
+        'F': lambda: make_model(res['F']['alpha'], **EXPERIMENTS['F']),
+        'H': lambda: gbm.make_gbm_pipeline(*GBM_EXPERIMENTS['H'], **gbm_tuned['H'][0])})
 
     # ---------------- learning curve: F and row 5 on random subsets of the training + validation cars
     def lc(frac, seed, k):
