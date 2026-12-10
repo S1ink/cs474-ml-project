@@ -33,7 +33,6 @@ from sklearn.preprocessing import OneHotEncoder, SplineTransformer, StandardScal
 from threadpoolctl import threadpool_limits
 
 from modeling import ALPHAS, SEED, cv_score, load_clean, log_price, make_pipeline, metrics, split, tune_alpha
-from msrp import match_msrp
 from plots import BLUE, ORANGE, GRAY, INK, FIGSIZE, _save, _style, plot_pred_vs_actual
 from train_used_cars import CATEGORICAL, DATA_PATH, FIG_DIR, OUT_DIR, PARSED, TRANSFORMED
 
@@ -182,9 +181,7 @@ def cv_errors(tv, res):
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    df = load_clean(DATA_PATH)
-    df['log_msrp_near'] = np.log(match_msrp(df, 2))
-    df['log_msrp_any'] = np.log(match_msrp(df, 7))
+    df = load_clean(DATA_PATH)   # includes the MSRP columns (preprocess.py)
     train, val, test = split(df)
     tv = pd.concat([train, val])
     R = {'coverage': {c: float(df[c].notna().mean()) for c in ('log_msrp_near', 'log_msrp_any')}}

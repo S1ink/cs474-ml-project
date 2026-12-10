@@ -1,13 +1,17 @@
 """
-Match each used car to its original sticker price (MSRP) in the Kaggle "Car Features and MSRP" data.
+Match each used car to its original sticker price (MSRP) in the Kaggle "Car Features and MSRP" data
+(data/new_cars_msrp.csv). Called by preprocess.py, which turns the result into two features:
+
+  log_msrp_near   log MSRP, only where the matched model year is within NEAR_GAP (2) years of the car's
+  log_msrp_any    log MSRP within MAX_GAP (7) years. The MSRP data stops at 2017, so this is what lets
+                  a 2024 car use the 2017 price of the same model line.
 
 There is no shared ID, so a car is matched by brand and model line, then year, then engine power:
   1. Model line. Names are normalized and the car gets the longest MSRP model name that its own
      name starts with ("Range Rover Sport HSE" -> "Range Rover Sport", not "Range Rover"). BMW and
      Mercedes listings are named by engine ("328 i", "AMG C 63"), so those are first rewritten to
      the line they belong to ("3 series", "c class"). No matching line -> blank.
-  2. Model year. The nearest year the line appears, if within `max_gap` years. The MSRP data stops
-     at 2017, so max_gap=7 is what lets a 2024 car use the 2017 price of the same model line.
+  2. Model year. The nearest year the line appears, if within MAX_GAP years.
   3. Engine. Among that year's versions, the ones with the horsepower closest to the car's (all of
      them if the car's horsepower is unknown). The result is the median MSRP of those.
 
@@ -20,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 MSRP_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'new_cars_msrp.csv')
-MIN_YEAR, REF_YEAR = 2001, 2024
+MIN_YEAR = 2001
+NEAR_GAP, MAX_GAP = 2, 7     # most model years between a car and its MSRP match (strict, loose)
 BODY_WORDS = r'\b(?:coupe|sedan|convertible|wagon|hatchback)\b'
 
 
@@ -48,14 +53,18 @@ def listing_line(brand, model):
     return s
 
 
-def match_msrp(cars, max_gap, path=MSRP_PATH):
-    """MSRP (dollars) for each row of `cars`, NaN where there is no match."""
+def match_msrp(cars, ref_year, path=MSRP_PATH):
+    """MSRP (dollars) and year gap for each row of `cars`; both NaN where there is no match.
+
+    `cars` needs brand, model, age and hp; a car's model year is ref_year - age.
+    Returns a DataFrame with columns `msrp` and `gap` (years between the car and its match).
+    """
     m = pd.read_csv(path)
     m = m[(m['Year'] >= MIN_YEAR) & (m['MSRP'] > 3000)].copy()
     m['b'] = m['Make'].str.lower()
     m['line'] = [norm(re.sub(BODY_WORDS, ' ', norm(x))) or norm(x) for x in m['Model'].astype(str)]
     lines = {b: sorted(g['line'].unique(), key=len, reverse=True) for b, g in m.groupby('b')}
-    out = pd.Series(np.nan, index=cars.index)
+    out = pd.DataFrame(np.nan, index=cars.index, columns=['msrp', 'gap'])
     for i, c in cars.iterrows():
         b = 'dodge' if c['brand'] == 'RAM' else c['brand'].lower()
         name = listing_line(c['brand'], c['model'])
@@ -63,12 +72,12 @@ def match_msrp(cars, max_gap, path=MSRP_PATH):
         if line is None:
             continue
         v = m[(m['b'] == b) & (m['line'] == line)]
-        gap = (v['Year'] - (REF_YEAR - c['age'])).abs()
-        if gap.min() > max_gap:
+        gap = (v['Year'] - (ref_year - c['age'])).abs()
+        if gap.min() > MAX_GAP:
             continue
         v = v[gap == gap.min()]
         if pd.notna(c['hp']) and v['Engine HP'].notna().any():
             d = (v['Engine HP'] - c['hp']).abs()
             v = v[d == d.min()]
-        out[i] = v['MSRP'].median()
+        out.loc[i] = [v['MSRP'].median(), gap.min()]
     return out

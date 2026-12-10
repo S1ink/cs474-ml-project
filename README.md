@@ -15,8 +15,8 @@ pip install -r requirements.txt
 | File | What it is |
 |---|---|
 | `data/used_cars.csv` | Kaggle "Used Car Price Prediction Dataset", unmodified (4,009 listings) |
-| `data/processed/used_cars_clean.csv` | Made by `code/preprocess.py`: the 4,008 cars we use (one price typo dropped), with only the features the experiments use |
-| `data/new_cars_msrp.csv`, `data/used_cars_with_msrp.csv` | Not used by the midterm; kept for the final report (see `notes/final_report_ideas.md`) |
+| `data/new_cars_msrp.csv` | Kaggle "Car Features and MSRP" (11,914 new cars, 1990–2017), unmodified: source of each car's original sticker price |
+| `data/processed/used_cars_clean.csv` | Made by `code/preprocess.py`: the 4,008 cars we use (one price typo dropped), with only the features the experiments use, including the log MSRP of the matching new car (`log_msrp_near`: within 2 model years, 39% of cars; `log_msrp_any`: within 7, 71%) |
 
 The target column in the clean file is `price`, in dollars. Missing values are left blank; they're filled inside the model pipeline using training data only.
 
@@ -24,7 +24,8 @@ The target column in the clean file is `price`, in dollars. Missing values are l
 
 | File | Role |
 |---|---|
-| `code/preprocess.py` | Source CSV → clean CSV: text parsing, numeric transformations, dropped row |
+| `code/preprocess.py` | Source CSVs → clean CSV: text parsing, numeric transformations, MSRP, dropped row |
+| `code/msrp.py` | Matches each car to its original MSRP (called by `preprocess.py`) |
 | `code/train_used_cars.py` | The five experiments (feature lists and experiment list at the top) |
 | `code/modeling.py` | Shared pipeline, dollar-target wrapper, metrics, alpha tuning, cross-validation |
 | `code/plots.py` | Report figures |
@@ -32,14 +33,14 @@ The target column in the clean file is `price`, in dollars. Missing values are l
 ## Run
 
 ```bash
-python code/preprocess.py        # only needed if the source CSV or preprocess.py changes (~5 s)
+python code/preprocess.py        # only needed if a source CSV, preprocess.py or msrp.py changes (~5 s)
 python code/train_used_cars.py   # all results (~2 min)
 ```
 
 ## Test
 
 ```bash
-python -m pytest              # 47 fast tests on the real data (~20 s)
+python -m pytest              # 65 fast tests on the real data (~25 s)
 python -m pytest -m slow      # also runs the experiment script end to end (~2 min)
 ```
 

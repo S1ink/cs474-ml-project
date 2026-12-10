@@ -1,10 +1,10 @@
 """
 Turn the Kaggle used-car listings (data/used_cars.csv) into the clean, model-ready
-CSV data/processed/used_cars_clean.csv that train_used_cars.py reads.
+CSV data/processed/used_cars_clean.csv that train_used_cars.py and train_final.py read.
 
 The output has one row per car we use (4,008: every listing except one obvious
 price typo) and one column per feature any experiment uses, plus the target
-`price` in dollars. Two kinds of preprocessing happen here:
+`price` in dollars. Three kinds of preprocessing happen here:
 
   1. String parsing, which every experiment uses. The source columns are free
      text ("51,000 mi.", "300.0HP 3.7L V6 ...", "8-Speed A/T"), and one-hot
@@ -15,6 +15,8 @@ price typo) and one column per feature any experiment uses, plus the target
   2. Numeric transformations (log mileage, second-order terms). These are one of
      the things the experiments test, so the parsed values they come from
      (e.g. `miles`) are kept too.
+  3. Original sticker price (MSRP), matched by brand, model line, year and
+     horsepower to a second Kaggle dataset, data/new_cars_msrp.csv (see msrp.py).
 
 Everything here works on one row at a time or drops rows by a fixed rule.
 Nothing is *learned* from the data (no medians, means, category lists...), so
@@ -30,6 +32,8 @@ import os
 import re
 import numpy as np
 import pandas as pd
+
+from msrp import NEAR_GAP, match_msrp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, '..', 'data')
@@ -181,6 +185,15 @@ def build_used_cars(path=USED_PATH):
     out['log_miles_sq'] = out['log_miles'] ** 2
     out['age_x_log_miles'] = out['age'] * out['log_miles']
 
+    # ------------------------------------------------ 3. original sticker price
+    # Log MSRP of the matching new car (see msrp.py), in two versions: a strict
+    # one that only trusts matches within NEAR_GAP model years, and a loose one
+    # that also lets newer cars use the last (2017) price of their model line.
+    # Unmatched cars are left blank, like any other missing number.
+    msrp = match_msrp(out, USED_REF_YEAR)
+    out['log_msrp_near'] = np.log(msrp['msrp'].where(msrp['gap'] <= NEAR_GAP))
+    out['log_msrp_any'] = np.log(msrp['msrp'])
+
     # Remove the single listing that is clearly a data-entry error (a 2005
     # Maserati at $2.95M). One absurd point like this can drag a linear
     # model's coefficients noticeably.
@@ -192,7 +205,10 @@ def build_used_cars(path=USED_PATH):
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    build_used_cars().to_csv(USED_OUT, index=False)
+    cars = build_used_cars()
+    print(f"MSRP matched for {cars['log_msrp_near'].notna().mean():.1%} of cars within {NEAR_GAP} years, "
+          f"{cars['log_msrp_any'].notna().mean():.1%} in all")
+    cars.to_csv(USED_OUT, index=False)
     print(f"wrote {os.path.normpath(USED_OUT)}")
 
 
