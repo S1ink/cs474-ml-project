@@ -19,3 +19,5 @@ notes/
 *.synctex.gz
 *.fls
 *.fdb_latexmk
+
+template/**
